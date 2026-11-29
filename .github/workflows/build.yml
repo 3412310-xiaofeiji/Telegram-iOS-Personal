@@ -1,13 +1,12 @@
-name: CI
+name: Upstream full build (disabled)
 
+# Retained for upstream reference only. Never use upstream API/signing identity.
 on:
-  push:
-    branches: [ master ]
-
   workflow_dispatch:
 
 jobs:
   build:
+    if: ${{ false }} # Intentionally disabled; use personal translation preflight instead.
     runs-on: macos-13
 
     steps:
