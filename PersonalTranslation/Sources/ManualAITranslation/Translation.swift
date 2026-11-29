@@ -81,8 +81,8 @@ public struct TranslationProvider {
                           apiKey: String, confirmed: Bool) async throws -> String {
         try selection.validate()
         guard confirmed else { throw TranslationFailure.consentRequired }
-        guard !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !apiKey.contains("\r"), !apiKey.contains("\n"), apiKey.count <= 4096 else { throw TranslationFailure.missingKey }
+        guard !apiKey.isEmpty, apiKey.utf8.count <= 4096,
+              apiKey.unicodeScalars.allSatisfy({ (33...126).contains($0.value) }) else { throw TranslationFailure.missingKey }
         try Task.checkCancellation()
         var request = URLRequest(url: configuration.endpoint)
         request.httpMethod = "POST"; request.timeoutInterval = 30
@@ -130,7 +130,8 @@ public final class TranslationKeychain {
         return text
     }
     public func save(_ value: String) throws {
-        guard !value.isEmpty, !value.contains("\n"), !value.contains("\r"), value.count <= 4096 else { throw TranslationFailure.missingKey }
+        guard !value.isEmpty, value.utf8.count <= 4096,
+              value.unicodeScalars.allSatisfy({ (33...126).contains($0.value) }) else { throw TranslationFailure.missingKey }
         let attrs: [String: Any] = [kSecValueData as String: Data(value.utf8),
                                    kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
         let status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
