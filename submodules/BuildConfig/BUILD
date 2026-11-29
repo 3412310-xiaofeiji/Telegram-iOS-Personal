@@ -14,6 +14,7 @@ load(
 
 objc_library(
     name = "BuildConfig",
+    alwayslink = True,
     module_name = "BuildConfig",
     enable_modules = True,
     srcs = glob([

@@ -1,3 +1,4 @@
+import BuildConfig
 import Foundation
 
 public enum WidgetCodingError: Error {
@@ -359,8 +360,7 @@ public struct WidgetPresentationData: Codable, Equatable {
         }
         let baseAppBundleId = String(appBundleIdentifier[..<lastDotRange.lowerBound])
         
-        let appGroupName = "group.\(baseAppBundleId)"
-        let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        let maybeAppGroupUrl = BuildConfig.sharedContainerURL(baseAppBundleId: baseAppBundleId)
         
         guard let appGroupUrl = maybeAppGroupUrl else {
             return WidgetPresentationData.default

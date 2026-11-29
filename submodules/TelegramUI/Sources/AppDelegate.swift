@@ -304,6 +304,46 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     private let firebaseRequestVerificationSecretStream = Promise<[String: String]>([:])
     
+    private var startupNoticeWindow: UIWindow?
+
+    private func showStartupNotice(fatal: Bool) {
+        let notice = UIWindow(frame: UIScreen.main.bounds)
+        notice.windowLevel = .alert + 1
+        notice.windowScene = self.window?.windowScene
+        let controller = UIViewController()
+        controller.view.backgroundColor = .systemBackground
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        label.text = fatal
+            ? "HorizonChat 无法安全打开存储。请检查可用空间和签名共享组，然后重新启动。现有数据未移动或删除。可导出 Documents/StartupDiagnostics 中的脱敏启动阶段日志。\n\nStorage unavailable. Free space or restore the previous signing permissions, then restart."
+            : "HorizonChat 正在使用主应用私有存储。共享组未授权：分享扩展、通知内容、Siri、小组件及屏幕广播的数据共享已禁用。数据不会自动迁移；更换签名后仍保留当前存储位置。\n\nPrivate storage mode. Shared-data extensions are unavailable."
+        label.translatesAutoresizingMaskIntoConstraints = false
+        controller.view.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor, constant: 24),
+            label.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor, constant: -24),
+            label.centerYAnchor.constraint(equalTo: controller.view.centerYAnchor)
+        ])
+        if !fatal {
+            let button = UIButton(type: .system)
+            button.setTitle("继续 / Continue", for: .normal)
+            button.addAction(UIAction { [weak self] _ in
+                self?.startupNoticeWindow?.isHidden = true
+                self?.startupNoticeWindow = nil
+            }, for: .touchUpInside)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            controller.view.addSubview(button)
+            NSLayoutConstraint.activate([
+                button.topAnchor.constraint(equalTo: label.bottomAnchor, constant: 24),
+                button.centerXAnchor.constraint(equalTo: controller.view.centerXAnchor)
+            ])
+        }
+        notice.rootViewController = controller
+        self.startupNoticeWindow = notice
+        notice.isHidden = false
+    }
+
     private var urlSessions: [URLSession] = []
     private func urlSession(identifier: String) -> URLSession {
         if let existingSession = self.urlSessions.first(where: { $0.configuration.identifier == identifier }) {
@@ -311,10 +351,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         
         let baseAppBundleId = Bundle.main.bundleIdentifier!
-        let appGroupName = "group.\(baseAppBundleId)"
+        let appGroupName = BuildConfig.appGroupIdentifier(baseAppBundleId: baseAppBundleId)
 
         let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
-        configuration.sharedContainerIdentifier = appGroupName
+        configuration.sharedContainerIdentifier = BuildConfig.horizonUsesPrivateStorage() ? nil : appGroupName
         configuration.isDiscretionary = false
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
         self.urlSessions.append(session)
@@ -346,6 +386,18 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private var recaptchaClientsBySiteKey: [String: Promise<RecaptchaClient>] = [:]
         
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        BuildConfig.recordStartupPhase(.launch)
+        if Bundle.main.object(forInfoDictionaryKey: "HorizonAppGroupIdentifier") is String,
+           let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            let bootstrap = support.appendingPathComponent("HorizonStartup/BootstrapLogs", isDirectory: true)
+            if (try? FileManager.default.createDirectory(at: bootstrap, withIntermediateDirectories: true)) != nil {
+                let logger = Logger(rootPath: support.path, basePath: bootstrap.path)
+                logger.logToFile = false
+                logger.logToConsole = false
+                logger.redactSensitiveData = true
+                Logger.setSharedLogger(logger)
+            }
+        }
         precondition(!testIsLaunched)
         testIsLaunched = true
         CrashReportCollector.shared.start()
@@ -564,11 +616,17 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "unknown"
         
         let baseAppBundleId = Bundle.main.bundleIdentifier!
-        let appGroupName = "group.\(baseAppBundleId)"
-        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
-            BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
-        })
-        let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        let appGroupName = BuildConfig.appGroupIdentifier(baseAppBundleId: baseAppBundleId)
+        do {
+            try PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
+                BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
+            })
+        } catch {
+            BuildConfig.recordStartupPhase(.configurationFailed)
+            self.showStartupNotice(fatal: true)
+            return true
+        }
+        let maybeAppGroupUrl = BuildConfig.startupContainerURL(baseAppBundleId: baseAppBundleId)
         
         let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
         self.buildConfig = buildConfig
@@ -692,7 +750,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         )
         
         guard let appGroupUrl = maybeAppGroupUrl else {
-            self.mainWindow?.presentNative(UIAlertController(title: nil, message: "Error 2", preferredStyle: .alert))
+            BuildConfig.recordStartupPhase(.storageUnavailable)
+            self.showStartupNotice(fatal: true)
             return true
         }
         
@@ -730,6 +789,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         TempBox.initializeShared(basePath: rootPath, processType: "app", launchSpecificId: Int64.random(in: Int64.min ... Int64.max))
         
+        BuildConfig.recordStartupPhase(.writeTestBegin)
         let writeAbilityTestFile = TempBox.shared.tempFile(fileName: "test.bin")
         var writeAbilityTestSuccess = true
         if let testFile = ManagedFile(queue: nil, path: writeAbilityTestFile.path, mode: .readwrite) {
@@ -755,15 +815,18 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         
         if !writeAbilityTestSuccess {
-            let alertController = UIAlertController(title: nil, message: "The device does not have sufficient free space.", preferredStyle: .alert)
-            alertController.addAction(UIAlertAction(title: "OK", style: .default, handler: { _ in
-                preconditionFailure()
-            }))
-            self.mainWindow?.presentNative(alertController)
+            BuildConfig.recordStartupPhase(.writeTestFailed)
+            self.showStartupNotice(fatal: true)
             
             return true
         }
         
+        BuildConfig.recordStartupPhase(.writeTestPassed)
+        guard BuildConfig.activateSharedStorage(baseAppBundleId: baseAppBundleId) else {
+            self.showStartupNotice(fatal: true)
+            return true
+        }
+
         let legacyLogs: [String] = [
             "broadcast-logs",
             "siri-logs",
@@ -778,6 +841,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         let logsPath = rootPath + "/logs/app-logs"
         let _ = try? FileManager.default.createDirectory(atPath: logsPath, withIntermediateDirectories: true, attributes: nil)
         Logger.setSharedLogger(Logger(rootPath: rootPath, basePath: logsPath))
+        BuildConfig.recordStartupPhase(.loggerReady)
 
         setManagedAudioSessionLogger({ s in
             Logger.shared.log("ManagedAudioSession", s)
@@ -1811,6 +1875,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
         self.mainWindow?.updateDeviceMetrics()
         self.window?.makeKeyAndVisible()
+        self.startupNoticeWindow?.windowScene = scene
+        self.startupNoticeWindow?.isHidden = false
+        if self.startupNoticeWindow == nil && BuildConfig.horizonUsesPrivateStorage() {
+            self.showStartupNotice(fatal: false)
+        }
+        BuildConfig.recordStartupPhase(.windowAttached)
 
         for context in connectionOptions.urlContexts {
             let url = context.url
@@ -2170,7 +2240,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func applicationWillTerminate(_ application: UIApplication) {
-        Logger.shared.log("App \(self.episodeId)", "terminating")
+        BuildConfig.recordStartupPhase(.terminating)
+        Logger.sharedIfInitialized?.log("App \(self.episodeId)", "terminating")
     }
     
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {

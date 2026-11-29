@@ -25,9 +25,9 @@ class NotificationViewController: UIViewController, UNNotificationContentExtensi
             
             let languagesCategory = "ios"
             
-            let appGroupName = "group.\(baseAppBundleId)"
+            let appGroupName = BuildConfig.appGroupIdentifier(baseAppBundleId: baseAppBundleId)
             try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .appExtension))
-            let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+            let maybeAppGroupUrl = BuildConfig.sharedContainerURL(baseAppBundleId: baseAppBundleId)
             
             guard let appGroupUrl = maybeAppGroupUrl else {
                 return

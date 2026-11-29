@@ -47,6 +47,11 @@ jobs:
           assert free >= 20, 'Less than 20 GiB free before dependencies; stop rather than exhaust runner'
           assert mem >= 7, 'Insufficient RAM for bounded full build'
           PY
+      - name: Horizon startup storage policy and source regression checks
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror Tests/HorizonStartup/storage_policy_test.c -o "$RUNNER_TEMP/horizon-storage-test"
+          "$RUNNER_TEMP/horizon-storage-test"
+          python3 Tests/HorizonStartup/test_source.py
       - name: Initialize pinned upstream dependencies (no fork-relative tgcalls)
         timeout-minutes: 45
         run: |
@@ -95,7 +100,8 @@ jobs:
               json.dump(dict(bundle_id='org.h3412310.horizonchat', api_id=api_id, api_hash=api_hash,
                   team_id='3Z4WM6S986', is_internal_build='true', is_appstore_build='false',
                   appstore_id='0', app_specific_url_scheme='horizonchat', premium_iap_product_id='',
-                  enable_siri=False, enable_icloud=False), f)
+                  enable_siri=False, enable_icloud=False,
+                  selfsign_app_group_identifier="group.c62c547e05ec8894.2"), f)
           if PostboxImportCheck.run(os.getcwd()) != 0:
               raise SystemExit('Postbox import precheck failed')
           bazel = locate_bazel(os.getcwd(), None, None)  # Exact versions.json version + SHA256.
@@ -165,6 +171,7 @@ jobs:
                       if name.endswith(('.app/Info.plist', '.appex/Info.plist')):
                           info = plistlib.loads(z.read(name))
                           if 'CFBundleExecutable' in info:
+                              assert info.get('HorizonAppGroupIdentifier') == 'group.c62c547e05ec8894.2', 'Missing selfsign group configuration'
                               assert info.get('CFBundleSupportedPlatforms') == ['iPhoneOS'], 'Non-device embedded application'
                               assert info['CFBundleIdentifier'].startswith('org.h3412310.horizonchat'), 'Unexpected embedded application identifier'
                       if name.endswith('/'):

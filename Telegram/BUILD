@@ -54,6 +54,7 @@ load(
     "telegram_bazel_path",
     "telegram_use_xcode_managed_codesigning",
     "telegram_bundle_id",
+    "telegram_selfsign_app_group_identifier",
     "telegram_aps_environment",
     "telegram_team_id",
     "telegram_enable_icloud",
@@ -550,12 +551,13 @@ aps_fragment = "" if telegram_aps_environment == "" else """
 app_groups_fragment = """
     <key>com.apple.security.application-groups</key>
     <array>
-        <string>group.{telegram_bundle_id}</string>
+        <string>{telegram_app_group_identifier}</string>
     </array>
     <key>application-identifier</key>
     <string>{telegram_team_id}.{telegram_bundle_id}</string>
 """.format(
     telegram_team_id=telegram_team_id,
+    telegram_app_group_identifier=telegram_selfsign_app_group_identifier or "group." + telegram_bundle_id,
     telegram_bundle_id=telegram_bundle_id
 )
 
@@ -584,6 +586,15 @@ official_background_gpu_fragment = """
 <true/>
 """
 background_gpu_fragment = official_background_gpu_fragment if telegram_bundle_id == "ph.telegra.Telegraph" else ""
+
+plist_fragment(
+    name = "HorizonSelfSignInfoPlist",
+    extension = "plist",
+    template = "" if not telegram_selfsign_app_group_identifier else """
+<key>HorizonAppGroupIdentifier</key><string>{group}</string>
+<key>LSSupportsOpeningDocumentsInPlace</key><false/>
+""".format(group = telegram_selfsign_app_group_identifier),
+)
 
 plist_fragment(
     name = "TelegramEntitlements",
@@ -1102,9 +1113,9 @@ plist_fragment(
     template = """
 <key>com.apple.security.application-groups</key>
 <array>
-    <string>group.{telegram_bundle_id}</string>
+    <string>{telegram_app_group_identifier}</string>
 </array>
-""".format(telegram_bundle_id = telegram_bundle_id),
+""".format(telegram_app_group_identifier = telegram_selfsign_app_group_identifier or "group." + telegram_bundle_id),
 )
 
 ios_extension(
@@ -1119,6 +1130,7 @@ ios_extension(
     ],
     infoplists = [
         ":ShareInfoPlist",
+        ":HorizonSelfSignInfoPlist",
         ":VersionInfoPlist",
         ":RequiredDeviceCapabilitiesPlist",
         ":BuildNumberInfoPlist",
@@ -1226,6 +1238,7 @@ ios_extension(
     ],
     infoplists = [
         ":NotificationContentInfoPlist",
+        ":HorizonSelfSignInfoPlist",
         ":VersionInfoPlist",
         ":RequiredDeviceCapabilitiesPlist",
         ":BuildNumberInfoPlist",
@@ -1331,6 +1344,7 @@ ios_extension(
     ],
     infoplists = [
         ":WidgetInfoPlist",
+        ":HorizonSelfSignInfoPlist",
         ":VersionInfoPlist",
         ":RequiredDeviceCapabilitiesPlist",
         ":BuildNumberInfoPlist",
@@ -1504,6 +1518,7 @@ ios_extension(
     ],
     infoplists = [
         ":IntentsInfoPlist",
+        ":HorizonSelfSignInfoPlist",
         ":VersionInfoPlist",
         ":RequiredDeviceCapabilitiesPlist",
         ":BuildNumberInfoPlist",
@@ -1599,6 +1614,7 @@ ios_extension(
     ],
     infoplists = [
         ":BroadcastUploadInfoPlist",
+        ":HorizonSelfSignInfoPlist",
         ":VersionInfoPlist",
         ":RequiredDeviceCapabilitiesPlist",
         ":BuildNumberInfoPlist",
@@ -1660,6 +1676,7 @@ ios_extension(
     ],
     infoplists = [
         ":NotificationServiceInfoPlist",
+        ":HorizonSelfSignInfoPlist",
         ":VersionInfoPlist",
         ":RequiredDeviceCapabilitiesPlist",
         ":BuildNumberInfoPlist",
@@ -1819,7 +1836,7 @@ plist_fragment(
         <integer>2</integer>
     </array>
     <key>UIFileSharingEnabled</key>
-    <false/>
+    <{horizon_file_sharing}/>
     <key>UILaunchStoryboardName</key>
     <string>LaunchScreen</string>
     <key>UIRequiresPersistentWiFi</key>
@@ -1875,6 +1892,7 @@ plist_fragment(
     <true/>
     """.format(
         telegram_bundle_id = telegram_bundle_id,
+        horizon_file_sharing = "true" if telegram_selfsign_app_group_identifier else "false",
     )
 )
 
@@ -1917,6 +1935,7 @@ ios_application(
     entitlements = ":TelegramEntitlements.entitlements",
     infoplists = [
         ":TelegramInfoPlist",
+        ":HorizonSelfSignInfoPlist",
         ":BuildNumberInfoPlist",
         ":VersionInfoPlist",
         ":RequiredDeviceCapabilitiesPlist",
@@ -2034,6 +2053,7 @@ ios_application(
     entitlements = ":TelegramEntitlements.entitlements",
     infoplists = [
         ":TelegramInfoPlist",
+        ":HorizonSelfSignInfoPlist",
         ":BuildNumberInfoPlist",
         ":VersionInfoPlist",
         ":RequiredDeviceCapabilitiesPlist",
@@ -2059,6 +2079,7 @@ ios_application(
     entitlements = ":TelegramEntitlements.entitlements",
     infoplists = [
         ":TelegramInfoPlist",
+        ":HorizonSelfSignInfoPlist",
         ":BuildNumberInfoPlist",
         ":VersionInfoPlist",
         ":RequiredDeviceCapabilitiesPlist",

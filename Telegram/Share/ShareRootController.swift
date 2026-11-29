@@ -35,11 +35,20 @@ class ShareRootController: UIViewController {
             
             let languagesCategory = "ios"
             
-            let appGroupName = "group.\(baseAppBundleId)"
+            let appGroupName = BuildConfig.appGroupIdentifier(baseAppBundleId: baseAppBundleId)
             try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .appExtension))
-            let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+            let maybeAppGroupUrl = BuildConfig.sharedContainerURL(baseAppBundleId: baseAppBundleId)
             
             guard let appGroupUrl = maybeAppGroupUrl else {
+                if Bundle.main.object(forInfoDictionaryKey: "HorizonAppGroupIdentifier") is String {
+                    self.view.backgroundColor = .systemBackground
+                    let label = UILabel(frame: self.view.bounds.insetBy(dx: 24, dy: 24))
+                    label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                    label.numberOfLines = 0
+                    label.textAlignment = .center
+                    label.text = "HorizonChat 共享存储未启用，分享扩展不可用。请返回主应用使用私有模式，或恢复一致的共享组签名。\\nShared storage unavailable. This extension cannot access the main app's private data."
+                    self.view.addSubview(label)
+                }
                 return
             }
             

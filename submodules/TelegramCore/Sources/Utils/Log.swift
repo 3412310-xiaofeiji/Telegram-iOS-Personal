@@ -113,6 +113,10 @@ public final class Logger {
         })
     }
     
+    public static var sharedIfInitialized: Logger? {
+        return sharedLogger
+    }
+
     public static var shared: Logger {
         if let sharedLogger = sharedLogger {
             return sharedLogger

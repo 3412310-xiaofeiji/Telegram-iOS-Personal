@@ -3,6 +3,7 @@ load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
 swift_library(
     name = "WidgetItems",
     module_name = "WidgetItems",
+    deps = ["//submodules/BuildConfig:BuildConfig"],
     srcs = glob([
 		"Sources/**/*.swift",
     ]),
@@ -17,6 +18,7 @@ swift_library(
 swift_library(
     name = "WidgetItems_iOS14",
     module_name = "WidgetItems_iOS14",
+    deps = ["//submodules/BuildConfig:BuildConfig"],
     srcs = glob([
 		"Sources/**/*.swift",
     ]),
