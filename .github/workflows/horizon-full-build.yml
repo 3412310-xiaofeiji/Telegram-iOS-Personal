@@ -114,7 +114,22 @@ jobs:
           command.common_build_args += ['--jobs=3', '--local_resources=memory=HOST_RAM*.65',
               '--features=apple.skip_codesign_simulator_bundles', '--noverbose_failures']
           if mode == 'device-analysis':
-              command.common_build_args += ['--features=disable_legacy_signing', '--nobuild']
+              # CI-only unsigned archive opt-in. Keep normal device signing checks intact.
+              # The upstream codesigning_args and codesigning_command both return early
+              # for disable_legacy_signing, including imported/nested frameworks.
+              import hashlib, pathlib, subprocess
+              rules = pathlib.Path('build-system/bazel-rules/rules_apple')
+              assert subprocess.check_output(['git', '-C', str(rules), 'rev-parse', 'HEAD'], text=True).strip() == '485016eb5b0948cc17307064e7977a6d68e94046'
+              path = rules / 'apple/internal/ios_rules.bzl'
+              original = path.read_text()
+              assert hashlib.sha256(original.encode()).hexdigest() == 'b6776b1c10a2c965f01259dd95ebe1b045afc5e22b3446b8ae81d44f11c3a7da', 'Pinned rule changed; review required'
+              before = '    if platform_prerequisites.platform.is_device:\n        processor_partials.append(\n            partials.provisioning_profile_partial('
+              after = '    if (platform_prerequisites.platform.is_device and\n        not ("horizon.unsigned_device_archive" in features and\n             "disable_legacy_signing" in features)):\n        processor_partials.append(\n            partials.provisioning_profile_partial('
+              assert original.count(before) == 6, 'Unexpected provisioning partial call sites'
+              path.write_text(original.replace(before, after))
+              print('CI-only unsigned iOS provisioning embedding opt-in applied at six audited call sites; no profile is supplied or fabricated')
+              command.common_build_args += ['--features=disable_legacy_signing',
+                  '--features=horizon.unsigned_device_archive', '--nobuild']
           # No remote/disk-cache service, no subcommand dump, no configuration upload.
           command.invoke_build()
           if mode == 'device-analysis':
