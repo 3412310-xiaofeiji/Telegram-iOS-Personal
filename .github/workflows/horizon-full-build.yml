@@ -1,0 +1,120 @@
+name: Horizon Chat full simulator build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: horizon-full-build
+  cancel-in-progress: false
+
+jobs:
+  full-simulator:
+    # Standard arm64 runner only. No larger/paid runners and no deployment.
+    runs-on: xcode-27
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          submodules: false
+          persist-credentials: false
+      - name: Exact upstream toolchain and resource gate
+        run: |
+          set -eu
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          python3 - <<'PY'
+          import json, os, shutil, subprocess
+          v = json.load(open('versions.json'))
+          x = subprocess.check_output(['xcodebuild', '-version'], text=True).splitlines()[0].split()[1]
+          m = subprocess.check_output(['sw_vers', '-productVersion'], text=True).strip()
+          assert x == v['xcode'] and m.split('.')[0] == v['macos'], 'Upstream toolchain mismatch'
+          assert os.uname().machine == 'arm64', 'Expected standard arm64 runner'
+          free = shutil.disk_usage('.').free // (1024**3)
+          mem = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize'], text=True)) // (1024**3)
+          print(f'Xcode {x}; macOS {m}; Bazel {v["bazel"].split(":")[0]}; free disk {free} GiB; RAM {mem} GiB')
+          assert free >= 20, 'Less than 20 GiB free before dependencies; stop rather than exhaust runner'
+          assert mem >= 7, 'Insufficient RAM for bounded full build'
+          PY
+      - name: Initialize pinned upstream dependencies (no fork-relative tgcalls)
+        timeout-minutes: 45
+        run: |
+          set -eu
+          git submodule sync --recursive
+          git config submodule.submodules/TgVoipWebrtc/tgcalls.url https://github.com/TelegramMessenger/tgcalls.git
+          git submodule update --init --recursive --depth 1 --jobs 3
+          python3 - <<'PY'
+          import shutil
+          free = shutil.disk_usage('.').free // (1024**3)
+          print(f'Free disk after dependencies: {free} GiB')
+          assert free >= 12, 'Less than 12 GiB left for compilation; stopping safely'
+          PY
+      - name: Compile actual Telegram application and TelegramUI AI integration
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          set -eu
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/horizon-configuration.json"; rm -rf build-input/configuration-repository build-input/configuration-repository-workdir "$RUNNER_TEMP/horizon-bazel"' EXIT
+          python3 - <<'PY'
+          import json, os, re, sys
+          from types import SimpleNamespace
+          sys.path.insert(0, 'build-system/Make')
+          from BazelLocation import locate_bazel
+          from Make import BazelCommandLine, resolve_configuration
+          import PostboxImportCheck
+          api_id = os.environ['TELEGRAM_API_ID']
+          api_hash = os.environ['TELEGRAM_API_HASH']
+          if not re.fullmatch(r'[1-9][0-9]*', api_id) or not re.fullmatch(r'[0-9a-fA-F]{32}', api_hash):
+              raise SystemExit('Missing or invalid Telegram repository secrets; values are not displayed')
+          config_path = os.path.join(os.environ['RUNNER_TEMP'], 'horizon-configuration.json')
+          with open(config_path, 'w') as f:
+              json.dump(dict(bundle_id='org.h3412310.horizonchat', api_id=api_id, api_hash=api_hash,
+                  team_id='3Z4WM6S986', is_internal_build='true', is_appstore_build='false',
+                  appstore_id='0', app_specific_url_scheme='horizonchat', premium_iap_product_id='',
+                  enable_siri=False, enable_icloud=False), f)
+          if PostboxImportCheck.run(os.getcwd()) != 0:
+              raise SystemExit('Postbox import precheck failed')
+          bazel = locate_bazel(os.getcwd(), None, None)  # Exact versions.json version + SHA256.
+          command = BazelCommandLine(bazel, False, False, os.path.join(os.environ['RUNNER_TEMP'], 'horizon-bazel'))
+          # Upstream build CLI does not expose disableProvisioningProfiles for build;
+          # its BazelCommandLine implementation does. No signing/account operation occurs.
+          resolve_configuration(os.getcwd(), command, SimpleNamespace(configurationPath=config_path,
+              gitCodesigningRepository=None, codesigningInformationPath=None, xcodeManagedCodesigning=True), None)
+          command.set_configuration('debug_sim_arm64')
+          command.set_disable_provisioning_profiles()
+          command.set_build_number(int(os.environ['GITHUB_RUN_NUMBER']))
+          command.set_custom_target('//Telegram:Telegram')
+          command.common_args = [a for a in command.common_args if a != '--verbose_failures']
+          command.common_build_args += ['--jobs=3', '--local_resources=memory=HOST_RAM*.65',
+              '--features=apple.skip_codesign_simulator_bundles', '--noverbose_failures']
+          # No remote/disk-cache service, no subcommand dump, no configuration upload.
+          command.invoke_build()
+          PY
+          python3 - <<'PY'
+          import os, pathlib, plistlib, zipfile
+          archive = pathlib.Path('bazel-bin/Telegram/Telegram.ipa')
+          assert archive.is_file(), 'Full application archive was not produced'
+          with zipfile.ZipFile(archive) as z:
+              info = plistlib.loads(z.read('Payload/Telegram.app/Info.plist'))
+              assert info['CFBundleIdentifier'] == 'org.h3412310.horizonchat'
+              assert info.get('CFBundleSupportedPlatforms') == ['iPhoneSimulator'], 'Not a simulator baseline'
+              assert 'Payload/Telegram.app/Telegram' in z.namelist(), 'Main executable absent'
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write('## Full Telegram simulator baseline compiled\n\n'
+                      'Target: `//Telegram:Telegram`, `debug_sim_arm64`, including the TelegramUI dependency on ManualAITranslation.\n\n'
+                      'Custom bundle: `org.h3412310.horizonchat`. This is NOT a device IPA and is NOT installable on an iPhone. '
+                      'No binary, raw configuration, dSYM, cache or Release is uploaded. '
+                      'Simulator archive is temporary; compiled Telegram API identity is inherently extractable from a binary.\n\n'
+                      'A device build still requires suitable profiles/certificates for the custom app and extensions. '
+                      'No Apple account changes were made. Horizon Chat display name/icon remain follow-up work before distribution.\n')
+          PY
+      - name: Remove temporary configuration even after failure
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/horizon-configuration.json"
+          rm -rf build-input/configuration-repository build-input/configuration-repository-workdir "$RUNNER_TEMP/horizon-bazel"
+      # Intentionally no actions/cache, upload-artifact, release, signing or deploy step.
