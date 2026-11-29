@@ -503,13 +503,10 @@ private final class FetchImpl {
             }
             
             self.fastDownloads = network.engineKind == .rust
-            if isStory {
-                self.defaultPartSize = 512 * 1024
-            } else {
-                self.defaultPartSize = 128 * 1024
-            }
+            let transferPolicy = HorizonTransferPolicy.snapshot()
+            self.defaultPartSize = transferPolicy.downloadPartSize(original: isStory ? 512 * 1024 : 128 * 1024, size: size, secret: encryptionKey != nil, rust: self.fastDownloads)
             self.cdnPartSize = 128 * 1024
-            self.masterPendingParts = self.fastDownloads ? fastDownloadMasterPendingParts : 6
+            self.masterPendingParts = transferPolicy.downloadPending(original: self.fastDownloads ? fastDownloadMasterPendingParts : 6, size: size, secret: encryptionKey != nil, rust: self.fastDownloads)
             self.cdnPendingParts = self.fastDownloads ? fastDownloadCdnPendingParts : 6
             
             // The resource id tells concurrent downloads apart; an Api value prints only its constructor name.

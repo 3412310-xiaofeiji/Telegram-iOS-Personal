@@ -1132,7 +1132,8 @@ func multipartFetch(
     continueInBackground: Bool = false,
     useMainConnection: Bool = false
 ) -> Signal<MediaResourceDataFetchResult, MediaResourceDataFetchError> {
-    if network.useExperimentalFeatures, let _ = resource as? TelegramCloudMediaResource {
+    let transferPolicy = HorizonTransferPolicy.snapshot()
+    if transferPolicy.usesV2(original: network.useExperimentalFeatures, size: size, secret: encryptionKey != nil), let _ = resource as? TelegramCloudMediaResource {
         return multipartFetchV2(
             accountPeerId: accountPeerId,
             postbox: postbox,

@@ -499,7 +499,20 @@ func multipartUpload(network: Network, postbox: Postbox, source: MultipartUpload
                 }
             }
             
-            let manager = MultipartUploadManager(headerSize: headerSize, data: dataSignal, encryptionKey: encryptionKey, hintFileSize: hintFileSize, hintFileIsLarge: hintFileIsLarge, forceNoBigParts: forceNoBigParts, useLargerParts: useLargerParts, increaseParallelParts: increaseParallelParts, uploadPart: { part in
+            let transferPolicy = HorizonTransferPolicy.snapshot()
+            let policySize: Int64?
+            switch source {
+            case let .data(data):
+                policySize = Int64(data.count)
+            case let .tempFile(file):
+                policySize = fileSize(file.path)
+            case .resource:
+                policySize = hintFileSize
+            case .custom:
+                policySize = nil // Unknown/custom streaming producers retain the upstream path.
+            }
+            let boost = transferPolicy.boostUpload(size: policySize, secret: encrypt, forceNoBigParts: forceNoBigParts)
+            let manager = MultipartUploadManager(headerSize: headerSize, data: dataSignal, encryptionKey: encryptionKey, hintFileSize: hintFileSize, hintFileIsLarge: hintFileIsLarge, forceNoBigParts: forceNoBigParts, useLargerParts: useLargerParts || boost, increaseParallelParts: increaseParallelParts || boost, uploadPart: { part in
                 switch uploadInterface {
                 case let .download(download):
                     return download.uploadPart(fileId: part.fileId, index: part.index, data: part.data, asBigPart: part.bigPart, bigTotalParts: part.bigTotalParts, useCompression: useCompression, onFloodWaitError: onFloodWaitError)

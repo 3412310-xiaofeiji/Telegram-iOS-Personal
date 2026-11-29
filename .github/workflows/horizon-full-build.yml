@@ -47,11 +47,12 @@ jobs:
           assert free >= 20, 'Less than 20 GiB free before dependencies; stop rather than exhaust runner'
           assert mem >= 7, 'Insufficient RAM for bounded full build'
           PY
-      - name: Horizon startup storage policy and source regression checks
+      - name: Horizon startup, appearance and transfer policy regression checks
         run: |
           cc -std=c11 -Wall -Wextra -Werror Tests/HorizonStartup/storage_policy_test.c -o "$RUNNER_TEMP/horizon-storage-test"
           "$RUNNER_TEMP/horizon-storage-test"
           python3 Tests/HorizonStartup/test_source.py
+          python3 Tests/HorizonTransfer/test_policy.py
       - name: Initialize pinned upstream dependencies (no fork-relative tgcalls)
         timeout-minutes: 45
         run: |
@@ -167,6 +168,7 @@ jobs:
                   assert not any(n.endswith('.mobileprovision') for n in names), 'Unexpected embedded provisioning profile'
                   main = plistlib.loads(z.read('Payload/Telegram.app/Info.plist'))
                   assert main['CFBundleIdentifier'] == 'org.h3412310.horizonchat'
+                  assert main['CFBundleDisplayName'] == '小飞机', 'Incorrect visible application name'
                   for name in names:
                       if name.endswith(('.app/Info.plist', '.appex/Info.plist')):
                           info = plistlib.loads(z.read(name))

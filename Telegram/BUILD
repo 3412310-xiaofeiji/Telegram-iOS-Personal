@@ -292,11 +292,24 @@ filegroup(
     ], exclude = ["Telegram-iOS/*.lproj/**/.*"]),
 )
 
+# Only the exact self-sign configuration uses the alternate visible brand.
+horizon_display_brand = telegram_bundle_id == "org.h3412310.horizonchat" and telegram_selfsign_app_group_identifier == "group.c62c547e05ec8894.2"
+
+[
+    genrule(
+        name = "HorizonInfoPlist_{}".format(language),
+        srcs = ["Telegram-iOS/{}.lproj/InfoPlist.strings".format(language)],
+        outs = ["Horizon/{}.lproj/InfoPlist.strings".format(language)],
+        # Fall back to CFBundleDisplayName in the generated plist, keeping all privacy translations.
+        cmd = """python3 -c 'import pathlib,sys; p=pathlib.Path(sys.argv[1]); pathlib.Path(sys.argv[2]).write_text("".join(x for x in p.read_text().splitlines(keepends=True) if "CFBundleDisplayName" not in x))' $(SRCS) $(OUTS)""",
+    ) for language in ["ar", "ko"]
+]
+
 filegroup(
     name = "InfoPlistStringResources",
     srcs = glob([
         "Telegram-iOS/*.lproj/InfoPlist.strings",
-    ], exclude = ["Telegram-iOS/*.lproj/**/.*"]),
+    ], exclude = ["Telegram-iOS/*.lproj/**/.*"] + (["Telegram-iOS/ar.lproj/InfoPlist.strings", "Telegram-iOS/ko.lproj/InfoPlist.strings"] if horizon_display_brand else [])) + ([":HorizonInfoPlist_ar", ":HorizonInfoPlist_ko"] if horizon_display_brand else []),
 )
 
 filegroup(
@@ -652,8 +665,8 @@ plist_fragment(
     template =
     """
     <key>CFBundleDisplayName</key>
-    <string>Telegram</string>
-    """
+    <string>{horizon_display_name}</string>
+    """.format(horizon_display_name = "小飞机" if telegram_bundle_id == "org.h3412310.horizonchat" and telegram_selfsign_app_group_identifier == "group.c62c547e05ec8894.2" else "Telegram")
 )
 
 plist_fragment(
@@ -1713,7 +1726,7 @@ plist_fragment(
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Telegram</string>
+    <string>{horizon_display_name}</string>
     <key>CFBundleIdentifier</key>
     <string>{telegram_bundle_id}</string>
     <key>CFBundleName</key>
@@ -1892,6 +1905,7 @@ plist_fragment(
     <true/>
     """.format(
         telegram_bundle_id = telegram_bundle_id,
+        horizon_display_name = "小飞机" if telegram_bundle_id == "org.h3412310.horizonchat" and telegram_selfsign_app_group_identifier == "group.c62c547e05ec8894.2" else "Telegram",
         horizon_file_sharing = "true" if telegram_selfsign_app_group_identifier else "false",
     )
 )

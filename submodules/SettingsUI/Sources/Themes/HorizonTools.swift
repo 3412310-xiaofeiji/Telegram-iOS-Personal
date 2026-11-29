@@ -25,6 +25,9 @@ private func horizonDiagnosticReport() -> String {
         return !value.isEmpty && value.count <= 24 && value.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }) ? value : "unknown"
     }
     lines.append("App: \(numericVersion(version)) (\(numericVersion(build)))")
+    let transfer = HorizonTransferPolicy.snapshot()
+    lines.append("Transfer schema: 1; download tier: \(transfer.download.rawValue); upload boost: \(transfer.uploadBoost ? 1 : 0)")
+    lines.append("Transfer scope: main app only; known >1MiB non-secret; CDN and Rust windows unchanged; no transfer identifiers or ordinary logs collected.")
     lines.append("OS major: \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)")
     if let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
        let pin = try? String(contentsOf: support.appendingPathComponent("HorizonStartup/storage-selection-v1.txt"), encoding: .utf8) {
@@ -52,7 +55,7 @@ private func horizonDiagnosticReport() -> String {
 }
 
 func presentHorizonTools(context: AccountContext, present: @escaping (ViewController) -> Void) {
-    guard Bundle.main.object(forInfoDictionaryKey: "HorizonAppGroupIdentifier") is String else { return }
+    guard HorizonTransferPolicy.isSupported else { return }
     let data = context.sharedContext.currentPresentationData.with { $0 }
     let sheet = ActionSheetController(presentationData: data)
     var items: [ActionSheetItem] = []
@@ -67,7 +70,34 @@ func presentHorizonTools(context: AccountContext, present: @escaping (ViewContro
         let controller = context.sharedContext.makeShareScreen(context: context, params: ShareControllerParams(subject: .text(horizonDiagnosticReport()), externalShare: true))
         present(controller)
     }))
-    items.append(ActionSheetTextItem(title: "本版不含全历史本人消息批删或额外传输加速。已采用官方 ChatGPT 计划 SIWC 协议作为后续登录方案，但移动端安全实现与回调尚未验收，本版不提供 OAuth 登录；不静默改走付费 API。现有手动 API Key 翻译不是 OAuth 登录。\nNot included: full-history own-message deletion or additional transfer acceleration. Official ChatGPT-plan SIWC is the selected login design, but mobile implementation and callback validation are pending; OAuth is not available in this build. No silent paid-API fallback. Manual API-key translation is not OAuth."))
+    items.append(ActionSheetButtonItem(title: "传输优化 · 默认最大 / Transfer optimization", color: .accent, action: { [weak sheet] in
+        sheet?.dismissAnimated()
+        presentHorizonTransferTools(context: context, present: present)
+    }))
+    items.append(ActionSheetTextItem(title: "本版不含全历史本人消息批删。已采用官方 ChatGPT 计划 SIWC 协议作为后续登录方案，但移动端安全实现与回调尚未验收，本版不提供 OAuth 登录；不静默改走付费 API。现有手动 API Key 翻译不是 OAuth 登录。\nNot included: full-history own-message deletion. Official ChatGPT-plan SIWC is the selected login design, but mobile implementation and callback validation are pending; OAuth is not available in this build. No silent paid-API fallback. Manual API-key translation is not OAuth."))
+    sheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [ActionSheetButtonItem(title: data.strings.Common_Cancel, color: .accent, action: { [weak sheet] in sheet?.dismissAnimated() })])])
+    present(sheet)
+}
+
+// Exact bundle + HorizonAppGroupIdentifier gating is owned by TelegramCore, not a UI dependency.
+private func presentHorizonTransferTools(context: AccountContext, present: @escaping (ViewController) -> Void) {
+    guard HorizonTransferPolicy.isSupported else { return }
+    let data = context.sharedContext.currentPresentationData.with { $0 }
+    let snapshot = HorizonTransferPolicy.snapshot()
+    let sheet = ActionSheetController(presentationData: data)
+    var items: [ActionSheetItem] = []
+    items.append(ActionSheetTextItem(title: "传输优化 · Swiftgram 参数参考 / Transfer optimization"))
+    items.append(ActionSheetTextItem(title: "新装及覆盖升级默认最大，无需手动启用。仅主 App、已知大小 >1MiB 的非秘密文件；未知/流式、小文件、秘密聊天保留原路径。下载最大：非 Rust 主站 1MiB / 12 并发；中档 512KiB / 8。Rust 原动态 16/32、CDN 128KiB 校验与窗口不改。上传 Boost：适用时使用原 larger-parts / 30 并发；forceNoBigParts 不覆盖。\n可能发热、耗电或反而更慢，服务器帐号限速仍生效，不保证速度。关闭/降档仅供可选排障，已保存选择跨启动保留。新任务生效，在途任务不变；下载自动使用适用 V2 路由，即使旧网络配置关闭也无需先启用或重启。不修改 Rust/网络引擎开关，关闭不禁用原有 V2。"))
+    for (tier, title) in [(HorizonDownloadTier.none, "关闭 / Off"), (.medium, "中档 / Medium"), (.maximum, "最大 / Maximum")] {
+        items.append(ActionSheetButtonItem(title: "\(snapshot.download == tier ? "✓ " : "")下载：\(title)", color: .accent, action: { [weak sheet] in
+            HorizonTransferPolicy.set(download: tier, uploadBoost: snapshot.uploadBoost)
+            sheet?.dismissAnimated()
+        }))
+    }
+    items.append(ActionSheetButtonItem(title: "上传 Boost：\(snapshot.uploadBoost ? "✓ 最大（点击关闭）" : "关闭（点击最大）")", color: .accent, action: { [weak sheet] in
+        HorizonTransferPolicy.set(download: snapshot.download, uploadBoost: !snapshot.uploadBoost)
+        sheet?.dismissAnimated()
+    }))
     sheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [ActionSheetButtonItem(title: data.strings.Common_Cancel, color: .accent, action: { [weak sheet] in sheet?.dismissAnimated() })])])
     present(sheet)
 }
