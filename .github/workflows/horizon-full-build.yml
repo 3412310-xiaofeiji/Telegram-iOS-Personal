@@ -2,6 +2,14 @@ name: Horizon Chat full simulator build
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Simulator full compile or unsigned device analysis only
+        type: choice
+        default: simulator
+        options:
+          - simulator
+          - device-analysis
 
 permissions:
   contents: read
@@ -55,10 +63,21 @@ jobs:
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+          BUILD_MODE: ${{ inputs.mode }}
         run: |
           set -eu
           umask 077
-          trap 'rm -f "$RUNNER_TEMP/horizon-configuration.json"; rm -rf build-input/configuration-repository build-input/configuration-repository-workdir "$RUNNER_TEMP/horizon-bazel"' EXIT
+          cleanup() {
+            rm -f "$RUNNER_TEMP/horizon-configuration.json"
+            rm -rf build-input/configuration-repository build-input/configuration-repository-workdir
+            # rules_python marks extracted toolchains read-only. Restore owner write
+            # permission before removal; preserve the original build exit status.
+            if [ -d "$RUNNER_TEMP/horizon-bazel" ]; then
+              chmod -R u+w "$RUNNER_TEMP/horizon-bazel" 2>/dev/null || true
+              rm -rf "$RUNNER_TEMP/horizon-bazel"
+            fi
+          }
+          trap 'status=$?; cleanup; exit "$status"' EXIT
           python3 - <<'PY'
           import json, os, re, sys
           from types import SimpleNamespace
@@ -84,18 +103,31 @@ jobs:
           # its BazelCommandLine implementation does. No signing/account operation occurs.
           resolve_configuration(os.getcwd(), command, SimpleNamespace(configurationPath=config_path,
               gitCodesigningRepository=None, codesigningInformationPath=None, xcodeManagedCodesigning=True), None)
-          command.set_configuration('debug_sim_arm64')
+          mode = os.environ.get('BUILD_MODE', 'simulator')
+          if mode not in ('simulator', 'device-analysis'):
+              raise SystemExit('Invalid build mode')
+          command.set_configuration('debug_arm64' if mode == 'device-analysis' else 'debug_sim_arm64')
           command.set_disable_provisioning_profiles()
           command.set_build_number(int(os.environ['GITHUB_RUN_NUMBER']))
           command.set_custom_target('//Telegram:Telegram')
           command.common_args = [a for a in command.common_args if a != '--verbose_failures']
           command.common_build_args += ['--jobs=3', '--local_resources=memory=HOST_RAM*.65',
               '--features=apple.skip_codesign_simulator_bundles', '--noverbose_failures']
+          if mode == 'device-analysis':
+              command.common_build_args += ['--features=disable_legacy_signing', '--nobuild']
           # No remote/disk-cache service, no subcommand dump, no configuration upload.
           command.invoke_build()
+          if mode == 'device-analysis':
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+                  f.write('## Unsigned device analysis passed\n\n'
+                          '`//Telegram:Telegram`, `debug_arm64`, disableProvisioningProfiles + '
+                          '`disable_legacy_signing`, `--nobuild`. No device code was compiled; '
+                          'no IPA was produced, signed or uploaded. Full device compilation and signing remain unverified.\n')
           PY
           python3 - <<'PY'
           import os, pathlib, plistlib, zipfile
+          if os.environ.get('BUILD_MODE') == 'device-analysis':
+              raise SystemExit(0)
           archive = pathlib.Path('bazel-bin/Telegram/Telegram.ipa')
           assert archive.is_file(), 'Full application archive was not produced'
           with zipfile.ZipFile(archive) as z:
@@ -116,5 +148,9 @@ jobs:
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/horizon-configuration.json"
-          rm -rf build-input/configuration-repository build-input/configuration-repository-workdir "$RUNNER_TEMP/horizon-bazel"
+          rm -rf build-input/configuration-repository build-input/configuration-repository-workdir
+          if [ -d "$RUNNER_TEMP/horizon-bazel" ]; then
+            chmod -R u+w "$RUNNER_TEMP/horizon-bazel" 2>/dev/null || true
+            rm -rf "$RUNNER_TEMP/horizon-bazel"
+          fi
       # Intentionally no actions/cache, upload-artifact, release, signing or deploy step.
