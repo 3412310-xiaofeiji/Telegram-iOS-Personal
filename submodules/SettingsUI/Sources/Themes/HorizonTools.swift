@@ -7,24 +7,6 @@ import TelegramPresentationData
 import TelegramUIPreferences
 import AccountContext
 
-// This UI is deliberately opt-in: upgrading must not replace a user's theme or data.
-private let horizonAppearanceBackupKey = "HorizonAppearanceBackup.v2"
-
-func horizonAppearancePreset(_ current: PresentationThemeSettings) -> PresentationThemeSettings {
-    let reference: PresentationThemeReference = .builtin(.dayClassic)
-    var accents = current.themeSpecificAccentColors
-    var wallpapers = current.themeSpecificChatWallpapers
-    let color = PresentationThemeAccentColor(index: 206001, baseColor: .custom, accentColor: 0x168544, bubbleColors: [0x95EC69], wallpaper: .color(0xEDEDED))
-    accents[reference.index] = color
-    wallpapers[reference.index] = .color(0xEDEDED)
-    wallpapers[coloredThemeIndex(reference: reference, accentColor: color)] = .color(0xEDEDED)
-    // Classic light theme supplies white incoming bubbles and the standard accessible list layout.
-    // Keep automatic night mode, text sizes, per-chat themes and all account data unchanged.
-    return current.withUpdatedTheme(reference)
-        .withUpdatedThemeSpecificAccentColors(accents)
-        .withUpdatedThemeSpecificChatWallpapers(wallpapers)
-}
-
 // Never export normal Telegram logs. Reconstruct every line from a closed numeric vocabulary.
 func horizonSafeStartupPhases(_ input: String) -> [Int] {
     return input.split(separator: "\n").suffix(256).compactMap { line in
@@ -75,35 +57,11 @@ func presentHorizonTools(context: AccountContext, present: @escaping (ViewContro
     let sheet = ActionSheetController(presentationData: data)
     var items: [ActionSheetItem] = []
     items.append(ActionSheetTextItem(title: "Horizon V2 · 外观与诊断 / Appearance & diagnostics"))
-    items.append(ActionSheetButtonItem(title: "启用清新绿白外观 / Apply green & white", color: .accent, action: { [weak sheet] in
+    items.append(ActionSheetTextItem(title: "本版本已在首次启动时自动使用内置绿白外观，无需启用。之后手动选择的主题、夜间模式或恢复结果会保留，不会每次启动强制重置。独立聊天主题仍优先。\nBuilt-in green & white is automatic on first launch/upgrade. Later choices persist; per-chat themes still take precedence."))
+    items.append(ActionSheetButtonItem(title: "恢复升级前外观 / Restore previous appearance", color: .accent, action: { [weak sheet] in
         sheet?.dismissAnimated()
-        let confirmation = ActionSheetController(presentationData: data)
-        confirmation.setItemGroups([ActionSheetItemGroup(items: [
-            ActionSheetTextItem(title: "仅在确认后更换全局日间主题：绿白气泡、浅灰背景、绿色强调色。保留夜间模式、字号和聊天数据；不覆盖单独设置的聊天主题。会先备份当前外观，可从 Horizon 菜单恢复。\nChanges global light appearance only, after confirmation. Saves your previous appearance; keeps automatic night mode and chat data."),
-            ActionSheetButtonItem(title: "确认应用 / Apply", color: .accent, action: { [weak confirmation] in
-                confirmation?.dismissAnimated()
-                let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
-                    // Fail closed if the backup cannot be encoded; never destroy the last backup.
-                    if UserDefaults.standard.data(forKey: horizonAppearanceBackupKey) == nil {
-                        guard let backup = try? JSONEncoder().encode(current) else { return current }
-                        UserDefaults.standard.set(backup, forKey: horizonAppearanceBackupKey)
-                    }
-                    return horizonAppearancePreset(current)
-                }).startStandalone()
-            })
-        ]), ActionSheetItemGroup(items: [ActionSheetButtonItem(title: data.strings.Common_Cancel, color: .accent, action: { [weak confirmation] in confirmation?.dismissAnimated() })])])
-        present(confirmation)
+        let _ = horizonRestoreAppearance(accountManager: context.sharedContext.accountManager).startStandalone()
     }))
-    if let backup = UserDefaults.standard.data(forKey: horizonAppearanceBackupKey), let saved = try? JSONDecoder().decode(PresentationThemeSettings.self, from: backup) {
-        items.append(ActionSheetButtonItem(title: "恢复上次外观 / Restore previous appearance", color: .accent, action: { [weak sheet] in
-            sheet?.dismissAnimated()
-            let _ = updatePresentationThemeSettingsInteractively(accountManager: context.sharedContext.accountManager, { current in
-                return current.withUpdatedTheme(saved.theme)
-                    .withUpdatedThemeSpecificAccentColors(saved.themeSpecificAccentColors)
-                    .withUpdatedThemeSpecificChatWallpapers(saved.themeSpecificChatWallpapers)
-            }).startStandalone()
-        }))
-    }
     items.append(ActionSheetButtonItem(title: "预览并分享脱敏诊断 / Preview safe diagnostics", color: .accent, action: { [weak sheet] in
         sheet?.dismissAnimated()
         let controller = context.sharedContext.makeShareScreen(context: context, params: ShareControllerParams(subject: .text(horizonDiagnosticReport()), externalShare: true))

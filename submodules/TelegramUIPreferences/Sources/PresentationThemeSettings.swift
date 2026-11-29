@@ -715,7 +715,8 @@ public struct PresentationThemeSettings: Codable {
     }
     
     public static var defaultSettings: PresentationThemeSettings {
-        return PresentationThemeSettings(theme: .builtin(.dayClassic), themePreferredBaseTheme: [:], themeSpecificAccentColors: [:], themeSpecificChatWallpapers: [:], useSystemFont: true, fontSize: .regular, listsFontSize: .regular, chatBubbleSettings: .default, automaticThemeSwitchSetting: AutomaticThemeSwitchSetting(force: false, trigger: .system, theme: .builtin(.night)), largeEmoji: true, reduceMotion: false)
+        let settings = PresentationThemeSettings(theme: .builtin(.dayClassic), themePreferredBaseTheme: [:], themeSpecificAccentColors: [:], themeSpecificChatWallpapers: [:], useSystemFont: true, fontSize: .regular, listsFontSize: .regular, chatBubbleSettings: .default, automaticThemeSwitchSetting: AutomaticThemeSwitchSetting(force: false, trigger: .system, theme: .builtin(.night)), largeEmoji: true, reduceMotion: false)
+        return horizonUsesBuiltinAppearance ? horizonAppearancePreset(settings) : settings
     }
     
     public init(theme: PresentationThemeReference, themePreferredBaseTheme: [Int64: TelegramBaseTheme], themeSpecificAccentColors: [Int64: PresentationThemeAccentColor], themeSpecificChatWallpapers: [Int64: TelegramWallpaper], useSystemFont: Bool, fontSize: PresentationFontSize, listsFontSize: PresentationFontSize, chatBubbleSettings: PresentationChatBubbleSettings, automaticThemeSwitchSetting: AutomaticThemeSwitchSetting, largeEmoji: Bool, reduceMotion: Bool) {
@@ -852,6 +853,72 @@ public struct PresentationThemeSettings: Codable {
     
     public func withUpdatedReduceMotion(_ reduceMotion: Bool) -> PresentationThemeSettings {
         return PresentationThemeSettings(theme: self.theme, themePreferredBaseTheme: self.themePreferredBaseTheme, themeSpecificAccentColors: self.themeSpecificAccentColors, themeSpecificChatWallpapers: self.themeSpecificChatWallpapers, useSystemFont: self.useSystemFont, fontSize: self.fontSize, listsFontSize: self.listsFontSize, chatBubbleSettings: self.chatBubbleSettings, automaticThemeSwitchSetting: self.automaticThemeSwitchSetting, largeEmoji: self.largeEmoji, reduceMotion: reduceMotion)
+    }
+}
+
+// Do not inspect account/storage paths or touch Logger during default construction.
+// Both checks are required: official Telegram and extensions must never run the migration.
+public var horizonUsesBuiltinAppearance: Bool {
+    return Bundle.main.bundleIdentifier == "org.h3412310.horizonchat"
+        && Bundle.main.object(forInfoDictionaryKey: "HorizonAppGroupIdentifier") is String
+}
+
+public func horizonAppearancePreset(_ current: PresentationThemeSettings) -> PresentationThemeSettings {
+    let reference: PresentationThemeReference = .builtin(.dayClassic)
+    var accents = current.themeSpecificAccentColors
+    var wallpapers = current.themeSpecificChatWallpapers
+    let color = PresentationThemeAccentColor(index: 206001, baseColor: .custom, accentColor: 0x168544, bubbleColors: [0x95EC69], wallpaper: .color(0xEDEDED))
+    accents[reference.index] = color
+    wallpapers[reference.index] = .color(0xEDEDED)
+    wallpapers[coloredThemeIndex(reference: reference, accentColor: color)] = .color(0xEDEDED)
+    var bubbles = current.chatBubbleSettings
+    bubbles.bubbleMode = true
+    // Explicit light mode makes the first launch deterministic even with system dark mode.
+    // Original night/bubble settings are retained in the native backup for Restore.
+    return current.withUpdatedTheme(reference)
+        .withUpdatedThemeSpecificAccentColors(accents)
+        .withUpdatedThemeSpecificChatWallpapers(wallpapers)
+        .withUpdatedChatBubbleSettings(bubbles)
+        .withUpdatedAutomaticThemeSwitchSetting(AutomaticThemeSwitchSetting(force: false, trigger: .explicitNone, theme: current.automaticThemeSwitchSetting.theme))
+}
+
+public struct HorizonAppearanceState: Codable {
+    public let version: Int32
+    public let previous: PresentationThemeSettings
+
+    public init(previous: PresentationThemeSettings) {
+        self.version = 1
+        self.previous = previous
+    }
+}
+
+// Runs on the existing account-manager queue BEFORE initial presentation is constructed.
+// Backup, settings and completion marker commit in the SAME transaction: no UserDefaults
+// race, nested transaction, main-thread wait or per-launch theme overwrite.
+public func horizonInitializeAppearance(transaction: AccountManagerModifier<TelegramAccountManagerTypes>) {
+    guard horizonUsesBuiltinAppearance,
+        transaction.getSharedData(ApplicationSpecificSharedDataKeys.horizonAppearanceState) == nil else { return }
+    let current = transaction.getSharedData(ApplicationSpecificSharedDataKeys.presentationThemeSettings)?.get(PresentationThemeSettings.self) ?? .defaultSettings
+    guard let backup = EnginePreferencesEntry(HorizonAppearanceState(previous: current)),
+        let preset = EnginePreferencesEntry(horizonAppearancePreset(current)) else { return }
+    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.presentationThemeSettings, { _ in preset })
+    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.horizonAppearanceState, { _ in backup })
+}
+
+public func horizonRestoreAppearance(accountManager: AccountManager<TelegramAccountManagerTypes>) -> Signal<Void, NoError> {
+    return accountManager.transaction { transaction -> Void in
+        guard horizonUsesBuiltinAppearance,
+            let saved = transaction.getSharedData(ApplicationSpecificSharedDataKeys.horizonAppearanceState)?.get(HorizonAppearanceState.self), saved.version == 1 else { return }
+        transaction.updateSharedData(ApplicationSpecificSharedDataKeys.presentationThemeSettings, { entry in
+            let current = entry?.get(PresentationThemeSettings.self) ?? .defaultSettings
+            // Restore only fields this migration changed; preserve later font/accessibility edits.
+            return EnginePreferencesEntry(current.withUpdatedTheme(saved.previous.theme)
+                .withUpdatedThemeSpecificAccentColors(saved.previous.themeSpecificAccentColors)
+                .withUpdatedThemeSpecificChatWallpapers(saved.previous.themeSpecificChatWallpapers)
+                .withUpdatedChatBubbleSettings(saved.previous.chatBubbleSettings)
+                .withUpdatedAutomaticThemeSwitchSetting(saved.previous.automaticThemeSwitchSetting))
+        })
+        // Keep the completion record: a restored/manually selected theme survives relaunch.
     }
 }
 

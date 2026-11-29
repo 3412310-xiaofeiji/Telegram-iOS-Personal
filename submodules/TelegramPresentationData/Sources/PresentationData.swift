@@ -291,6 +291,7 @@ public func currentPresentationDataAndSettings(accountManager: AccountManager<Te
     }
     
     return accountManager.transaction { transaction -> InternalData in
+        horizonInitializeAppearance(transaction: transaction)
         let localizationSettings = transaction.getSharedData(SharedDataKeys.localizationSettings)
         let presentationThemeSettings = transaction.getSharedData(ApplicationSpecificSharedDataKeys.presentationThemeSettings)
         let automaticMediaDownloadSettings = transaction.getSharedData(ApplicationSpecificSharedDataKeys.automaticMediaDownloadSettings)

@@ -56,14 +56,36 @@ horizon = (root / 'submodules/SettingsUI/Sources/Themes/HorizonTools.swift').rea
 settings = (root / 'submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift').read_text()
 assert 'rightNavigationButton: horizonButton' in settings
 assert 'HorizonAppGroupIdentifier' in settings and 'HorizonAppGroupIdentifier' in horizon
+preferences = (root / 'submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift').read_text()
+presentation = (root / 'submodules/TelegramPresentationData/Sources/PresentationData.swift').read_text()
+keys = (root / 'submodules/TelegramUIPreferences/Sources/PostboxKeys.swift').read_text()
 for color in ['0x168544', '0x95EC69', '0xEDEDED']:
-    assert color in horizon
+    assert color in preferences
 for forbidden in ['deleteMessages', 'clearHistory', 'removeItem', 'apiKey', 'Logger.shared', 'URLSession', '.account.peerId']:
     assert forbidden not in horizon, forbidden
-assert 'JSONEncoder().encode(current)' in horizon
-assert 'JSONDecoder().decode(PresentationThemeSettings.self' in horizon
-assert 'withUpdatedAutomaticThemeSwitchSetting' not in horizon
-assert 'withUpdatedFontSize' not in horizon
+assert 'JSONEncoder' not in horizon and 'JSONDecoder' not in horizon
+assert 'UserDefaults' not in horizon
+assert 'Apply green & white' not in horizon and '确认应用' not in horizon
+assert 'horizonRestoreAppearance(accountManager:' in horizon
+assert 'horizonUsesBuiltinAppearance ? horizonAppearancePreset(settings) : settings' in preferences
+assert 'Bundle.main.bundleIdentifier == "org.h3412310.horizonchat"' in preferences
+assert 'HorizonAppGroupIdentifier' in preferences
+migration = preferences.split('public func horizonInitializeAppearance(', 1)[1].split('\npublic func horizonRestoreAppearance', 1)[0]
+assert 'horizonAppearanceState) == nil' in migration
+assert 'EnginePreferencesEntry(HorizonAppearanceState(previous: current))' in migration
+assert 'EnginePreferencesEntry(horizonAppearancePreset(current))' in migration
+assert migration.count('transaction.updateSharedData(') == 2
+for forbidden in ['JSONEncoder', 'JSONDecoder', 'UserDefaults', 'Logger', 'DispatchQueue', '.start(', '.transaction', 'try!']:
+    assert forbidden not in migration, forbidden
+initial = presentation.split('return accountManager.transaction { transaction -> InternalData in', 1)[1]
+assert initial.index('horizonInitializeAppearance(transaction: transaction)') < initial.index('transaction.getSharedData(')
+assert presentation.count('horizonInitializeAppearance(') == 1
+assert 'case horizonAppearanceState = 206001' in keys
+assert 'trigger: .explicitNone' in preferences and 'bubbles.bubbleMode = true' in preferences
+restore = preferences.split('public func horizonRestoreAppearance(', 1)[1].split('\npublic func updatePresentation', 1)[0]
+assert 'EnginePreferencesEntry(current.withUpdatedTheme' in restore
+assert 'horizonAppearanceState, ' not in restore  # Never clear the completion marker.
+assert 'withUpdatedFontSize' not in restore
 assert 'size.intValue <= 65536' in horizon
 assert '.suffix(256)' in horizon
 assert 'horizonSafeStartupPhases(input).map' in horizon
@@ -89,8 +111,22 @@ if shutil.which('swift'):
         script = Path(temp) / 'HorizonSanitizerTest.swift'
         script.write_text(sanitizer + swift_tests)
         subprocess.run(['swift', str(script)], check=True, timeout=120)
+        # Execute the exact production RawObjectData.encode precondition in a CHILD.
+        # This is the V2 failure: `try?` cannot catch a Swift precondition trap.
+        raw_source = (root / 'submodules/Postbox/Sources/Utils/Encoder/AdaptedPostboxEncoder.swift').read_text()
+        raw = raw_source.split('    public final class RawObjectData: Encodable {', 1)[1].split('\n    }', 1)[0]
+        repro = Path(temp) / 'RawObjectDataCrash.swift'
+        repro.write_text('import Foundation\nfinal class RawObjectData: Encodable {' + raw + '\n}\nlet _ = try? JSONEncoder().encode(RawObjectData(typeHash: 1, data: Data()))\n')
+        binary = Path(temp) / 'raw-object-crash'
+        subprocess.run(['swiftc', str(repro), '-o', str(binary)], check=True, timeout=120)
+        import resource
+        def no_core():
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        result = subprocess.run([str(binary)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, preexec_fn=no_core, timeout=30)
+        assert result.returncode in (-4, -5), 'Production RawObjectData JSON encoding must trap, not throw'
+        print('PASS: actual production RawObjectData JSON precondition trap reproduced in isolated child; try? is not protection')
 elif platform.system() == 'Darwin':
     raise AssertionError('CI must execute the production Swift sanitizer')
 else:
     print('SKIP locally: Swift unavailable; actual production sanitizer execution is required on macOS CI')
-print('PASS: V2 opt-in UI, recoverable appearance, bounded allowlist diagnostics, non-destructive scope')
+print('PASS: automatic first-launch/upgrade appearance, atomic native backup, persistent manual choices, bounded diagnostics, non-destructive scope')
