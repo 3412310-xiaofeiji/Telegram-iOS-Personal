@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Simulator full compile or unsigned device analysis only
+        description: Simulator compile, unsigned device analysis, or gated unsigned device IPA
         type: choice
         default: simulator
         options:
           - simulator
           - device-analysis
+          - device-unsigned
 
 permissions:
   contents: read
@@ -104,16 +105,16 @@ jobs:
           resolve_configuration(os.getcwd(), command, SimpleNamespace(configurationPath=config_path,
               gitCodesigningRepository=None, codesigningInformationPath=None, xcodeManagedCodesigning=True), None)
           mode = os.environ.get('BUILD_MODE', 'simulator')
-          if mode not in ('simulator', 'device-analysis'):
+          if mode not in ('simulator', 'device-analysis', 'device-unsigned'):
               raise SystemExit('Invalid build mode')
-          command.set_configuration('debug_arm64' if mode == 'device-analysis' else 'debug_sim_arm64')
+          command.set_configuration('debug_arm64' if mode.startswith('device-') else 'debug_sim_arm64')
           command.set_disable_provisioning_profiles()
           command.set_build_number(int(os.environ['GITHUB_RUN_NUMBER']))
           command.set_custom_target('//Telegram:Telegram')
           command.common_args = [a for a in command.common_args if a != '--verbose_failures']
           command.common_build_args += ['--jobs=3', '--local_resources=memory=HOST_RAM*.65',
               '--features=apple.skip_codesign_simulator_bundles', '--noverbose_failures']
-          if mode == 'device-analysis':
+          if mode.startswith('device-'):
               # CI-only unsigned archive opt-in. Keep normal device signing checks intact.
               # The upstream codesigning_args and codesigning_command both return early
               # for disable_legacy_signing, including imported/nested frameworks.
@@ -129,7 +130,14 @@ jobs:
               path.write_text(original.replace(before, after))
               print('CI-only unsigned iOS provisioning embedding opt-in applied at six audited call sites; no profile is supplied or fabricated')
               command.common_build_args += ['--features=disable_legacy_signing',
-                  '--features=horizon.unsigned_device_archive', '--nobuild']
+                  '--features=horizon.unsigned_device_archive']
+              if mode == 'device-analysis':
+                  command.common_build_args += ['--nobuild']
+              else:
+                  # Analysis gate must pass on this exact source/configuration before compile.
+                  command.common_build_args += ['--nobuild']
+                  command.invoke_build()
+                  command.common_build_args.remove('--nobuild')
           # No remote/disk-cache service, no subcommand dump, no configuration upload.
           command.invoke_build()
           if mode == 'device-analysis':
@@ -145,6 +153,56 @@ jobs:
               raise SystemExit(0)
           archive = pathlib.Path('bazel-bin/Telegram/Telegram.ipa')
           assert archive.is_file(), 'Full application archive was not produced'
+          if os.environ.get('BUILD_MODE') == 'device-unsigned':
+              import hashlib, shutil, struct, subprocess, tempfile
+              checked = 0
+              with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory() as temp:
+                  names = z.namelist()
+                  assert not any(n.endswith('.mobileprovision') for n in names), 'Unexpected embedded provisioning profile'
+                  main = plistlib.loads(z.read('Payload/Telegram.app/Info.plist'))
+                  assert main['CFBundleIdentifier'] == 'org.h3412310.horizonchat'
+                  for name in names:
+                      if name.endswith(('.app/Info.plist', '.appex/Info.plist')):
+                          info = plistlib.loads(z.read(name))
+                          if 'CFBundleExecutable' in info:
+                              assert info.get('CFBundleSupportedPlatforms') == ['iPhoneOS'], 'Non-device embedded application'
+                              assert info['CFBundleIdentifier'].startswith('org.h3412310.horizonchat'), 'Unexpected embedded application identifier'
+                      if name.endswith('/'):
+                          continue
+                      data = z.read(name)
+                      if data[:4] != b'\xcf\xfa\xed\xfe':
+                          assert data[:4] not in (b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca', b'\xfe\xed\xfa\xce', b'\xce\xfa\xed\xfe'), 'Unexpected non-arm64 or fat Mach-O'
+                          continue
+                      magic, cpu, subtype, kind, ncmds, size, flags, reserved = struct.unpack_from('<8I', data)
+                      assert cpu == 0x0100000c, 'Non-arm64 Mach-O'
+                      offset, device = 32, False
+                      for _ in range(ncmds):
+                          cmd, length = struct.unpack_from('<II', data, offset)
+                          assert length >= 8 and offset + length <= len(data)
+                          if cmd == 0x32:
+                              assert struct.unpack_from('<I', data, offset + 8)[0] == 2, 'Non-iOS Mach-O platform'
+                              device = True
+                          if cmd == 0x25:
+                              device = True
+                          offset += length
+                      assert device, 'Missing iPhoneOS Mach-O deployment platform'
+                      path = pathlib.Path(temp) / 'check-binary'
+                      path.write_bytes(data)
+                      signature = subprocess.run(['codesign', '-dv', str(path)], capture_output=True, text=True)
+                      details = signature.stdout + signature.stderr
+                      assert 'Authority=' not in details, 'Developer-signed binary in unsigned archive'
+                      assert signature.returncode == 0 or 'not signed at all' in details, 'Unable to inspect signature'
+                      assert signature.returncode != 0 or 'Signature=adhoc' in details, 'Unexpected non-ad-hoc signature'
+                      checked += 1
+              assert checked > 0, 'No device Mach-O executable validated'
+              output = pathlib.Path(os.environ['RUNNER_TEMP']) / 'horizon-output'
+              output.mkdir(exist_ok=True)
+              target = output / 'HorizonChat-unsigned-arm64.ipa'
+              shutil.copyfile(archive, target)
+              digest = hashlib.sha256(target.read_bytes()).hexdigest()
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+                  f.write(f'## Unsigned iPhoneOS arm64 archive validated\n\nSource: `{os.environ["GITHUB_SHA"]}`. Checked {checked} arm64 iPhoneOS Mach-O files and embedded app identifiers. No provisioning profile or developer identity used. Linker ad-hoc signatures may remain; this is NOT a signed installable IPA.\n\nSHA256: `{digest}`. Only the IPA is uploaded (1-day retention); no raw configuration, caches, dSYMs or profiles. Compiled Telegram API identity is inherently extractable from any binary.\n')
+              raise SystemExit(0)
           with zipfile.ZipFile(archive) as z:
               info = plistlib.loads(z.read('Payload/Telegram.app/Info.plist'))
               assert info['CFBundleIdentifier'] == 'org.h3412310.horizonchat'
@@ -168,4 +226,13 @@ jobs:
             chmod -R u+w "$RUNNER_TEMP/horizon-bazel" 2>/dev/null || true
             rm -rf "$RUNNER_TEMP/horizon-bazel"
           fi
-      # Intentionally no actions/cache, upload-artifact, release, signing or deploy step.
+      - name: Upload validated unsigned device IPA only
+        if: success() && inputs.mode == 'device-unsigned'
+        uses: actions/upload-artifact@v4
+        with:
+          name: HorizonChat-unsigned-arm64
+          path: ${{ runner.temp }}/horizon-output/HorizonChat-unsigned-arm64.ipa
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      # No actions/cache, raw configuration, profile, dSYM, release, signing or deploy upload.
