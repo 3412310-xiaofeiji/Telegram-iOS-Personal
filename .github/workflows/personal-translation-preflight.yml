@@ -49,4 +49,6 @@ jobs:
         run: |
           python3 Tests/ChatGPTIntegration/test_integration.py
           sh PersonalChatGPTTranslation/verify-on-macos.sh
+      - name: Supergroup own-message production policy XCTest and integration guards
+        run: python3 Tests/GroupOwnDeletePolicy/run_tests.py
       # No IPA, release, dSYM, credentials or build-cache upload.

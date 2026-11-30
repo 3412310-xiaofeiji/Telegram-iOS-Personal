@@ -1,0 +1,67 @@
+"""Non-Swift structural checks only; these do NOT compile or replace XCTest/wire tests."""
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+CORE = ROOT / 'submodules/TelegramCore/Sources/TelegramEngine/Messages'
+WIRE = (CORE / 'GroupOwnMessageDeletion.swift').read_text()
+POLICY = (CORE / 'GroupOwnMessageDeletionPolicy.swift').read_text()
+UI = (ROOT / 'submodules/TelegramUI/Sources/GroupOwnMessageDeletionScreen.swift').read_text()
+
+class PatchContractTests(unittest.TestCase):
+    def test_no_unsafe_or_private_rpc(self):
+        self.assertNotRegex(WIRE, r'Api\.functions\.(?:messages\.(?:deleteMessages|getMessages|deleteHistory)|channels\.(?:deleteParticipantHistory|deleteHistory))\(')
+        self.assertIn('Api.functions.channels.getMessages(channel: inputChannel', WIRE)
+        self.assertIn('Api.functions.channels.deleteMessages(channel: inputChannel', WIRE)
+    def test_channel_pts_only(self):
+        self.assertIn('.updateChannelPts(channelId: self.peerId.id._internalGetInt64Value()', WIRE)
+        self.assertNotIn('.updatePts(', WIRE)
+        self.assertLess(WIRE.index('case let .affectedMessages(data):'), WIRE.index('_internal_deleteMessages('))
+    def test_scan_then_explicit_confirm(self):
+        self.assertIn('guard phase == 2, policy.complete', WIRE)
+        self.assertIn('if records.isEmpty { complete = true }', POLICY)
+        self.assertIn('Int64(r.id) < previous', POLICY)
+        self.assertIn('limit: 100', WIRE)
+        self.assertNotIn('fromId:', WIRE)
+        self.assertEqual(WIRE.count('guard data.flags & (1 << 1) == 0'), 2)
+        self.assertIn('guard requested.contains(id), seen.insert(id).inserted', WIRE)
+    def test_no_bodies_or_identity_in_ledger(self):
+        self.assertIn('UUID().uuidString + ".ids"', WIRE)
+        self.assertIn('isExcludedFromBackup = true', WIRE)
+        self.assertIn('directory.appendingPathComponent', WIRE)
+        self.assertIn('try writer.write(contentsOf: data)', WIRE)
+        self.assertIn('try writer.synchronize(); try writer.close()', WIRE)
+        self.assertNotRegex(WIRE, r'print\(|Logger\.|\.text\.data')
+    def test_default_flood_wait_not_disabled(self):
+        self.assertNotIn('automaticFloodWait: false', WIRE)
+        self.assertIn('onFloodWaitError:', WIRE)
+        self.assertIn('FLOOD_WAIT_', POLICY)
+        self.assertNotRegex(WIRE, r'(?:sleep|usleep)\(')
+    def test_ui_no_private_or_fake_local_mode(self):
+        self.assertNotIn('GroupOwnMessageDeletionMode', UI + WIRE)
+        self.assertNotIn('confirmLocal', UI)
+        self.assertIn('Namespaces.Peer.CloudChannel', UI)
+        self.assertIn('case .group = channel.info', UI)
+        self.assertIn('可能对所有成员生效', UI)
+        self.assertIn('thread=nil', UI)
+        self.assertIn('close.bottomAnchor.constraint', UI)
+        self.assertIn('session.cancel(); dismiss()', UI)
+        self.assertIn('override func dismiss(completion:', UI)
+        self.assertIn('override func dismiss(animated flag:', UI)
+        self.assertIn('override func viewWillLeaveNavigation()', UI)
+    def test_production_progress_model_is_used(self):
+        self.assertIn('private var progress = GroupOwnDeletionProgress()', WIRE)
+        self.assertIn('try progress.begin(ids)', WIRE)
+        self.assertIn('try self.progress.acknowledge()', WIRE)
+        self.assertIn('progress.stop()', WIRE)
+        self.assertIn('possiblyInFlight = ids.count', POLICY)
+    def test_real_swift_test_cases_exist(self):
+        tests = (ROOT / 'submodules/TelegramCore/Tests/GroupOwnMessageDeletionPolicyTests.swift').read_text()
+        self.assertGreaterEqual(len(re.findall(r'func test\w+\(', tests)), 17)
+        self.assertIn('100000', tests)
+        self.assertIn('testRPCErrorKeepsUnknownBatch', tests)
+        self.assertIn('testRevalidationInjectedIDs', tests)
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)
