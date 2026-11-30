@@ -176,6 +176,7 @@ enum PeerInfoSettingsSection {
     case passwordSetup
     case dataAndStorage
     case appearance
+    case xiaofeiji
     case language
     case stickers
     case premium

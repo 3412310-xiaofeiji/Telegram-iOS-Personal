@@ -53,6 +53,7 @@ jobs:
           "$RUNNER_TEMP/horizon-storage-test"
           python3 Tests/HorizonStartup/test_source.py
           python3 Tests/HorizonTransfer/test_policy.py
+          python3 Tests/XiaofeijiSettings/test_settings.py
       - name: Initialize pinned upstream dependencies (no fork-relative tgcalls)
         timeout-minutes: 45
         run: |

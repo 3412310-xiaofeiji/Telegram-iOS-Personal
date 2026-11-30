@@ -54,8 +54,10 @@ import shutil
 import subprocess
 horizon = (root / 'submodules/SettingsUI/Sources/Themes/HorizonTools.swift').read_text()
 settings = (root / 'submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift').read_text()
-assert 'rightNavigationButton: horizonButton' in settings
-assert 'HorizonAppGroupIdentifier' in settings and 'HorizonAppGroupIdentifier' in horizon
+native_settings = (root / 'submodules/SettingsUI/Sources/XiaofeijiSettingsController.swift').read_text()
+assert 'horizonButton' not in settings and 'presentHorizonTools' not in settings
+assert 'ItemListController(context: context, state: signal)' in native_settings
+assert 'HorizonTransferPolicy.isSupported' in native_settings
 preferences = (root / 'submodules/TelegramUIPreferences/Sources/PresentationThemeSettings.swift').read_text()
 presentation = (root / 'submodules/TelegramPresentationData/Sources/PresentationData.swift').read_text()
 keys = (root / 'submodules/TelegramUIPreferences/Sources/PostboxKeys.swift').read_text()
@@ -66,7 +68,7 @@ for forbidden in ['deleteMessages', 'clearHistory', 'removeItem', 'apiKey', 'Log
 assert 'JSONEncoder' not in horizon and 'JSONDecoder' not in horizon
 assert 'UserDefaults' not in horizon
 assert 'Apply green & white' not in horizon and '确认应用' not in horizon
-assert 'horizonRestoreAppearance(accountManager:' in horizon
+assert 'horizonRestoreAppearance(accountManager:' in native_settings
 assert 'horizonUsesBuiltinAppearance ? horizonAppearancePreset(settings) : settings' in preferences
 assert 'Bundle.main.bundleIdentifier == "org.h3412310.horizonchat"' in preferences
 assert 'HorizonAppGroupIdentifier' in preferences
@@ -90,11 +92,11 @@ assert 'size.intValue <= 65536' in horizon
 assert '.suffix(256)' in horizon
 assert 'horizonSafeStartupPhases(input).map' in horizon
 assert 'group-v1:' in startup and 'pin.hasPrefix("group-v1:")' in horizon
-assert 'full-history own-message deletion' in horizon
-assert 'Manual API-key translation is not OAuth' in horizon
+assert 'deleteMessages' not in native_settings and 'clearHistory' not in native_settings
+assert '不是 ChatGPT 帐号登录' in native_settings
 # Run the actual production Swift sanitizer on the macOS CI host, not a Python reimplementation.
 start = horizon.index('func horizonSafeStartupPhases(')
-end = horizon.index('\nprivate func horizonDiagnosticReport', start)
+end = horizon.index('\nfunc horizonDiagnosticReport', start)
 sanitizer = horizon[start:end]
 swift_tests = r'''
 let valid = (1...14).map { "v1 phase=\($0)" }.joined(separator: "\n")

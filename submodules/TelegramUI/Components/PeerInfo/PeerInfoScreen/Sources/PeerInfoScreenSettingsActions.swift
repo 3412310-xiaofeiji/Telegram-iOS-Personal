@@ -151,6 +151,9 @@ extension PeerInfoScreenNode {
             push(controller)
         case .dataAndStorage:
             push(dataAndStorageController(context: self.context))
+        case .xiaofeiji:
+            guard HorizonTransferPolicy.isSupported else { return }
+            push(xiaofeijiSettingsController(context: self.context))
         case .appearance:
             push(themeSettingsController(context: self.context))
         case .language:

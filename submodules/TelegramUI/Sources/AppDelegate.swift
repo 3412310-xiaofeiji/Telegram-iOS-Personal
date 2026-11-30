@@ -316,8 +316,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         label.numberOfLines = 0
         label.textAlignment = .center
         label.text = fatal
-            ? "HorizonChat 无法安全打开存储。请检查可用空间和签名共享组，然后重新启动。现有数据未移动或删除。可导出 Documents/StartupDiagnostics 中的脱敏启动阶段日志。\n\nStorage unavailable. Free space or restore the previous signing permissions, then restart."
-            : "HorizonChat 正在使用主应用私有存储。共享组未授权：分享扩展、通知内容、Siri、小组件及屏幕广播的数据共享已禁用。数据不会自动迁移；更换签名后仍保留当前存储位置。\n\nPrivate storage mode. Shared-data extensions are unavailable."
+            ? "小飞机 无法安全打开存储。请检查可用空间和签名共享组，然后重新启动。现有数据未移动或删除。可导出 Documents/StartupDiagnostics 中的脱敏启动阶段日志。\n\nStorage unavailable. Free space or restore the previous signing permissions, then restart."
+            : "小飞机 正在使用主应用私有存储。共享组未授权：分享扩展、通知内容、Siri、小组件及屏幕广播的数据共享已禁用。数据不会自动迁移；更换签名后仍保留当前存储位置。\n\nPrivate storage mode. Shared-data extensions are unavailable."
         label.translatesAutoresizingMaskIntoConstraints = false
         controller.view.addSubview(label)
         NSLayoutConstraint.activate([

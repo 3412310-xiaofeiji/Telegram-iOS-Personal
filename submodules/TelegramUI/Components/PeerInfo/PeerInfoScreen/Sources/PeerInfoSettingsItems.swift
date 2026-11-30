@@ -155,8 +155,10 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         
         if WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable {
             let balanceText: NSAttributedString
-            if let balance = settings.walletBalance, balance > 10_000_000 {
-                var formattedLabel = formatTonAmountText(balance, dateTimeFormat: presentationData.dateTimeFormat)
+            // Display every known non-negative real balance, including sub-0.01 Gram.
+            // This does not change server availability, transfer minima or gasless eligibility.
+            if let balance = settings.walletBalance, balance >= 0 {
+                var formattedLabel = formatTonAmountText(balance, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil)
                 if let decimalRange = formattedLabel.range(of: presentationData.dateTimeFormat.decimalSeparator) {
                     let fractionalDigitsCount = formattedLabel[decimalRange.upperBound...].count
                     formattedLabel += String(repeating: "0", count: max(0, 2 - fractionalDigitsCount))
@@ -257,6 +259,12 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         notificationsWarning = shouldDisplayNotificationsPermissionWarning(status: settings.notificationAuthorizationStatus, suppressed:  settings.notificationWarningSuppressed)
     } else {
         notificationsWarning = false
+    }
+    // A real top-level settings row, not an Appearance navigation button.
+    if HorizonTransferPolicy.isSupported {
+        items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 7, text: "小飞机", icon: PresentationResourcesSettings.appearance, action: {
+            interaction.openSettings(.xiaofeiji)
+        }))
     }
     items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 0, label: notificationsWarning ? .badge("!", presentationData.theme.list.itemDestructiveColor) : .none, text: presentationData.strings.Settings_NotificationsAndSounds, icon: PresentationResourcesSettings.notifications, labelAccessibilityText: notificationsWarning ? presentationData.strings.VoiceOver_TabBar_AttentionRequired : nil, action: {
         interaction.openSettings(.notificationsAndSounds)
