@@ -13,7 +13,24 @@ export BUILD_MODE=device-unsigned
 python3 - <<'CM_GATE'
 import json,os,pathlib,platform,shutil,subprocess,sys
 base='19804a6dc2881c17fde01144703fa2a5c2a096b3'
-subprocess.run(['git','merge-base','--is-ancestor',base,'HEAD'],check=True)
+def ensure_reviewed_ancestor(base):
+    # A fetched base object alone does not connect a shallow HEAD to its parents.
+    # Deepen the exact checked-out HEAD, never switch/reset it or trust a new tip.
+    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+    for deepen in (50, 100, 200, 400, None):
+        result = subprocess.run(['git', 'merge-base', '--is-ancestor', base, head],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if result.returncode == 0:
+            assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == head
+            print(f'ANCESTRY GATE PASS: fixed base {base} is ancestor of checked-out {head}', flush=True)
+            return
+        shallow = subprocess.check_output(['git', 'rev-parse', '--is-shallow-repository'], text=True).strip() == 'true'
+        if result.returncode not in (1, 128) or not shallow or deepen is None:
+            raise SystemExit(f'STOP: fixed reviewed base is not a verified ancestor (git exit {result.returncode}); no audit bypass')
+        print(f'ANCESTRY HISTORY: deepening checked-out HEAD by {deepen}; fixed base and source gates unchanged', flush=True)
+        subprocess.run(['git', 'fetch', '--no-tags', '--deepen=' + str(deepen), 'origin', head], check=True, timeout=180)
+    raise AssertionError('Unreachable ancestry gate state')
+ensure_reviewed_ancestor(base)
 changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
 reviewed = {
     'submodules/TelegramUI/Sources/GroupOwnMessageDeletionScreen.swift': '9cdc3418386f4d2c062bd4dd0174c22cc68e84f726ad864b172585f7c08af45e',

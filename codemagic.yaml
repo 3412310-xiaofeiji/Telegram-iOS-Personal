@@ -10,7 +10,7 @@ workflows:
         - telegram_build
       vars:
         CM_RECURSIVE_SUBMODULE_INIT: "false"
-        CM_CLONE_DEPTH: "5"
+        CM_CLONE_DEPTH: "100"
     scripts:
       - name: Gated full Telegram iPhoneOS arm64 unsigned build
         script: bash ci/codemagic-device-unsigned.sh
