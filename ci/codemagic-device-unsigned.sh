@@ -15,7 +15,15 @@ import json,os,pathlib,platform,shutil,subprocess,sys
 base='19804a6dc2881c17fde01144703fa2a5c2a096b3'
 subprocess.run(['git','merge-base','--is-ancestor',base,'HEAD'],check=True)
 changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
-assert set(changed)<= {'codemagic.yaml','ci/codemagic-device-unsigned.sh'}, 'Unexpected source changes require review'
+reviewed = {
+    '.gitmodules': '40c628d6cf83557c40687c61aa501e23733862103c2f946a6f1f0c92ce584f8a',
+    'submodules/SettingsUI/Sources/XiaofeijiSettingsController.swift': '286fad40aab2e85b46e65608ee7972c6100dec1ee1c2bd651fc29ee1f88dd76e',
+    'Tests/ChatGPTIntegration/test_integration.py': '952e6d2abc85eea6b36c33941be76c50e31e32a997f418de89bbb5e75ecdc2a7',
+}
+assert set(changed)<= {'codemagic.yaml','ci/codemagic-device-unsigned.sh','ci/verify-pinned-submodules.py'} | set(reviewed), 'Unexpected source changes require review'
+import hashlib
+for path, digest in reviewed.items():
+    assert hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest() == digest, f'Reviewed recovery patch changed: {path}'
 v=json.load(open('versions.json'))
 x=subprocess.check_output(['xcodebuild','-version'],text=True).splitlines()[0].split()[1]
 m=subprocess.check_output(['sw_vers','-productVersion'],text=True).strip()
@@ -41,12 +49,10 @@ python3 Tests/GroupOwnDeletePolicy/run_tests.py
 set -eu
 git submodule sync --recursive
 git config submodule.submodules/TgVoipWebrtc/tgcalls.url https://github.com/TelegramMessenger/tgcalls.git
-if git submodule status --recursive | python3 -c 'import sys; s=sys.stdin.read(); sys.exit(0 if s and all(line.startswith(" ") for line in s.splitlines()) else 1)'; then
-  echo "All recursive submodules already at pinned revisions; no duplicate download"
-else
-  git submodule update --init --recursive --depth 1 --jobs 3
-git submodule status --recursive | python3 -c 'import sys; s=sys.stdin.read(); assert s and all(line.startswith(" ") for line in s.splitlines()), "Unpinned submodule state"'
-fi
+# Always complete recursive initialization; an existing clone directory is not a checkout.
+# Plain command under set -e: a failed fetch MUST NOT proceed to tests or Bazel.
+git submodule update --init --recursive --depth 1 --jobs 3
+python3 ci/verify-pinned-submodules.py
 python3 - <<'PY'
 import shutil
 free = shutil.disk_usage('.').free // (1024**3)

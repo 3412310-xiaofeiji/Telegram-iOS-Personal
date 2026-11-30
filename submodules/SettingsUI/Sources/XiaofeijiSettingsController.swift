@@ -99,7 +99,9 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
             defaults.set(!defaults.bool(forKey: key), forKey: key)
             refresh.set(0)
         case 33:
-            context.sharedContext.applicationBindings.presentNativeController(ChatGPTTranslationPresentation.settingsController())
+            Task { @MainActor in
+                context.sharedContext.applicationBindings.presentNativeController(ChatGPTTranslationPresentation.settingsController())
+            }
         case 31:
             let controller = UIHostingController(rootView: NavigationView {
                 ManualTranslationSettingsView()

@@ -13,6 +13,8 @@ for expression in ['text: aiSelection.text', 'isSecretChat: aiSelection.isSecret
 for fact in ['message.id.peerId.namespace == Namespaces.Peer.SecretChat', 'isProtected: isCopyProtected', 'message.containsSecretMedia || message.minAutoremoveOrClearTimeout != nil || isExpired']:
     assert fact in menu, fact
 assert 'ChatGPTTranslationPresentation.settingsController()' in page
+settings_action = page.split('case 33:', 1)[1].split('case 31:', 1)[0]
+assert re.search(r'Task\s*\{\s*@MainActor in\s*context\.sharedContext\.applicationBindings\.presentNativeController\(ChatGPTTranslationPresentation\.settingsController\(\)\)\s*\}', settings_action), 'Settings creation and presentation must share explicit MainActor isolation'
 assert 'ChatGPT 官方登录与翻译（实验性）' in page
 for build in ['submodules/SettingsUI/BUILD', 'submodules/TelegramUI/BUILD']:
     assert '//PersonalChatGPTTranslation:ChatGPTTranslation' in read(build)
