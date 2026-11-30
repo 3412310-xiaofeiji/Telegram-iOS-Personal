@@ -1,0 +1,37 @@
+workflows:
+  telegram-machine-preflight:
+    name: Telegram machine preflight only
+    instance_type: mac_mini_m2
+    max_build_duration: 5
+    environment:
+      xcode: "27.1"
+    scripts:
+      - name: Inspect machine and selected toolchain only
+        script: |
+          #!/bin/bash
+          set -eu
+          sw_vers
+          uname -a
+          sysctl hw.memsize hw.ncpu hw.physicalcpu hw.logicalcpu
+          df -h / "$CM_BUILD_DIR"
+          xcode-select -p
+          xcodebuild -version
+          xcodebuild -showsdks
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            printf '\nInstalled Xcode: %s\n' "$app"
+            DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
+          done
+          xcrun --sdk iphoneos --show-sdk-version
+          python3 --version
+          python3 - <<'PY'
+          import json, subprocess
+          with open('versions.json') as f:
+              v = json.load(f)
+          x = subprocess.check_output(['xcodebuild', '-version'], text=True).splitlines()[0].split()[1]
+          m = subprocess.check_output(['sw_vers', '-productVersion'], text=True).strip()
+          print('Required:', json.dumps(v, sort_keys=True))
+          assert x == v['xcode'], 'Xcode mismatch'
+          assert m.split('.')[0] == v['macos'], 'macOS major mismatch'
+          print('TOOLCHAIN_VERSION_GATE=PASS; full build not executed')
+          PY
