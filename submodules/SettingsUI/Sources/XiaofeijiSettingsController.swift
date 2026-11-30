@@ -12,6 +12,7 @@ import AlertUI
 import DeviceAccess
 import SwiftUI
 import ManualAITranslation
+import ChatGPTTranslation
 
 private final class XiaofeijiSettingsArguments {
     let action: (Int32) -> Void
@@ -90,6 +91,8 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
             context.sharedContext.applicationBindings.openSettings()
         case 23:
             pushImpl?(notificationsAndSoundsController(context: context, exceptionsList: nil))
+        case 33:
+            context.sharedContext.applicationBindings.presentNativeController(ChatGPTTranslationPresentation.settingsController())
         case 31:
             let controller = UIHostingController(rootView: NavigationView {
                 ManualTranslationSettingsView()
@@ -142,6 +145,8 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
             add(30, 3, .header("翻译"))
             add(31, 3, .action("手动 API Key 翻译设置"))
             add(32, 3, .text("此项是已有的手动 API Key 服务，不是 ChatGPT 帐号登录；仅手动选中文本并逐次确认才外发，可能按服务商 API 计费。不会静默改走付费 API。"))
+            add(33, 3, .action("ChatGPT 官方登录与翻译（实验性）"))
+            add(34, 3, .text("真实官方 OAuth 登录入口；仅供主动测试，尚未通过真机回调验证。登录后选择帐号允许的模型，再从消息菜单选择 ChatGPT翻译；逐次确认后仅发送该条文本。Plus 不保证接口资格，绝不回退 API Key。"))
         }
         let state = ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text("小飞机"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back))
         let list = ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks, animateChanges: true)

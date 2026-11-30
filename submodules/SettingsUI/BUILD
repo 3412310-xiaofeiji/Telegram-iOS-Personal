@@ -13,6 +13,7 @@ swift_library(
     ],
     deps = [
         "//PersonalTranslation:ManualAITranslation",
+        "//PersonalChatGPTTranslation:ChatGPTTranslation",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/AsyncDisplayKit:AsyncDisplayKit",
         "//submodules/Display:Display",

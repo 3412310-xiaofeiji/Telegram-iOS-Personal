@@ -45,4 +45,8 @@ jobs:
         working-directory: PersonalTranslation
         run: |
           xcodebuild -scheme ManualAITranslation -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/translation-derived" CODE_SIGNING_ALLOWED=NO build
+      - name: Official ChatGPT source integration and negative tests
+        run: |
+          python3 Tests/ChatGPTIntegration/test_integration.py
+          sh PersonalChatGPTTranslation/verify-on-macos.sh
       # No IPA, release, dSYM, credentials or build-cache upload.

@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Source integration gates, complementing (not replacing) Apple SDK compilation."""
+from pathlib import Path
+import re
+root = Path(__file__).resolve().parents[2]
+read = lambda p: (root / p).read_text()
+menu = read('submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift')
+page = read('submodules/SettingsUI/Sources/XiaofeijiSettingsController.swift')
+module = 'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/'
+assert 'ChatGPT翻译' in menu and 'ChatGPTTranslationPresentation.controller(for: chatGPTInput)' in menu
+for expression in ['text: aiSelection.text', 'isSecretChat: aiSelection.isSecretChat', 'isProtected: aiSelection.isProtected', 'isEphemeral: aiSelection.isEphemeral']:
+    assert expression in menu, expression
+for fact in ['message.id.peerId.namespace == Namespaces.Peer.SecretChat', 'isProtected: isCopyProtected', 'message.containsSecretMedia || message.minAutoremoveOrClearTimeout != nil || isExpired']:
+    assert fact in menu, fact
+assert 'ChatGPTTranslationPresentation.settingsController()' in page
+assert 'ChatGPT 官方登录与翻译（实验性）' in page
+for build in ['submodules/SettingsUI/BUILD', 'submodules/TelegramUI/BUILD']:
+    assert '//PersonalChatGPTTranslation:ChatGPTTranslation' in read(build)
+frameworks = read('PersonalChatGPTTranslation/BUILD')
+for framework in ['SafariServices', 'Security', 'CryptoKit', 'Network', 'UIKit', 'SwiftUI']:
+    assert '"' + framework + '"' in frameworks
+assert 'SystemFrameworks' in frameworks
+flow = read(module + 'ChatGPTSignInController.swift')
+assert 'UIApplication.didEnterBackgroundNotification' in flow
+assert 'exchange?.cancel()' in flow and 'public nonisolated func safariViewControllerDidFinish' in flow
+assert '127.0.0.1' in read(module + 'LoopbackCallback.swift')
+auth = read(module + 'Authorization.swift')
+assert 'refreshBlocked = c.contains(.earliest_refresh_at)' in auth
+assert 'guard old.refreshBlocked != true' in auth
+assert 'guard pending == nil, exchangeID == nil else' in auth
+assert 'prior?.refreshToken == nil || refresh_token != nil' in auth
+primitive = read(module + 'Primitives.swift')
+for security in ['kSecAttrAccessibleWhenUnlockedThisDeviceOnly', 'kSecAttrSynchronizable as String: false', 'URLSessionConfiguration.ephemeral', 'completionHandler(nil)']:
+    assert security in primitive
+translation = read(module + 'Translation.swift')
+assert translation.index('guard confirmed else') < translation.index('guard try await models()')
+assert '"store": false, "stream": true' in translation
+presentation = read(module + 'Presentation.swift')
+assert 'NativeSignInSheet' in presentation and 'driver.signIn(from: self' in presentation
+assert 'refreshPolicyUnknown' in presentation and '重新使用 ChatGPT 登录' in presentation
+assert '@Environment(\\.dismiss)' in presentation and 'ChatGPTSettingsRoot' in presentation
+for filename in (root / module).glob('*.swift'):
+    text = filename.read_text()
+    assert not re.search(r'\b(print|NSLog|os_log)\s*\(', text), filename
+print('PASS: actual settings/menu adapters, message privacy flags, SDK dependencies, auth cancel, no fallback/logging, consent and unknown-refresh fail-closed gates')

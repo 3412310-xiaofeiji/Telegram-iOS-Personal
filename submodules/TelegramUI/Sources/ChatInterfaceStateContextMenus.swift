@@ -26,6 +26,7 @@ import ReactionListContextMenuContent
 import TelegramUIPreferences
 import TranslateUI
 import ManualAITranslation
+import ChatGPTTranslation
 import DebugSettingsUI
 import ChatPresentationInterfaceState
 import Pasteboard
@@ -1479,6 +1480,25 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                                 guard let presenter = interfaceInteraction.chatController(),
                                       let controller = ManualTranslationPresentation.controller(for: aiSelection) else { return }
                                 // UIKit sheet, not a background translation or Telegram API call.
+                                presenter.present(controller, animated: true, completion: nil)
+                            }
+                        })
+                    })))
+                }
+
+                // Reuse the existing message-selection privacy facts, not guessed defaults.
+                if (try? aiSelection.validate()) != nil {
+                    let chatGPTInput = ChatGPTTranslationInput(text: aiSelection.text,
+                        isSecretChat: aiSelection.isSecretChat, isProtected: aiSelection.isProtected,
+                        isEphemeral: aiSelection.isEphemeral)
+                    actions.append(.action(ContextMenuActionItem(text: "ChatGPT翻译", icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
+                    }, action: { menu, completion in
+                        guard let menu = menu else { completion(.default); return }
+                        menu.dismiss(completion: {
+                            DispatchQueue.main.async {
+                                guard let presenter = interfaceInteraction.chatController(),
+                                      let controller = ChatGPTTranslationPresentation.controller(for: chatGPTInput) else { return }
                                 presenter.present(controller, animated: true, completion: nil)
                             }
                         })

@@ -286,6 +286,7 @@ swift_library(
         "//submodules/PeerInfoUI/CreateExternalMediaStreamScreen:CreateExternalMediaStreamScreen",
         "//submodules/TranslateUI:TranslateUI",
         "//PersonalTranslation:ManualAITranslation",
+        "//PersonalChatGPTTranslation:ChatGPTTranslation",
         "//submodules/BrowserUI:BrowserUI",
         "//submodules/PremiumUI:PremiumUI",
         "//submodules/Components/HierarchyTrackingLayer:HierarchyTrackingLayer",
