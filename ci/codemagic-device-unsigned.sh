@@ -1,0 +1,220 @@
+#!/bin/bash
+# Codemagic manual-only device-unsigned build. No signing identity or deployment.
+set -euo pipefail
+umask 077
+cd "${CM_BUILD_DIR:?Missing Codemagic checkout}"
+export RUNNER_TEMP="$(mktemp -d "${TMPDIR:-/tmp}/codemagic-horizon.XXXXXX")"
+export CM_BUILD_OUTPUT_DIR="${CM_BUILD_OUTPUT_DIR:-$CM_BUILD_DIR/codemagic-output}"
+mkdir -p "$CM_BUILD_OUTPUT_DIR"
+export GITHUB_STEP_SUMMARY="$RUNNER_TEMP/BUILD-SUMMARY.md"
+export GITHUB_RUN_NUMBER="${PROJECT_BUILD_NUMBER:?Missing Codemagic project build number}"
+export GITHUB_SHA="$(git rev-parse HEAD)"
+export BUILD_MODE=device-unsigned
+python3 - <<'CM_GATE'
+import json,os,pathlib,platform,shutil,subprocess,sys
+base='19804a6dc2881c17fde01144703fa2a5c2a096b3'
+subprocess.run(['git','merge-base','--is-ancestor',base,'HEAD'],check=True)
+changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
+assert set(changed)<= {'codemagic.yaml','ci/codemagic-device-unsigned.sh'}, 'Unexpected source changes require review'
+v=json.load(open('versions.json'))
+x=subprocess.check_output(['xcodebuild','-version'],text=True).splitlines()[0].split()[1]
+m=subprocess.check_output(['sw_vers','-productVersion'],text=True).strip()
+ram=int(subprocess.check_output(['sysctl','-n','hw.memsize'],text=True))//1024**3
+free=shutil.disk_usage('.').free//1024**3
+presence={k:bool(os.environ.get(k)) for k in ('TELEGRAM_API_ID','TELEGRAM_API_HASH')}
+print(json.dumps(dict(source=os.environ['GITHUB_SHA'],base=base,xcode=x,macos=m,ram_gib=ram,cpu=os.cpu_count(),free_gib=free,bazel=v['bazel'].split(':')[0],secret_presence=presence),sort_keys=True),flush=True)
+assert v['xcode']=='27.1' and v['macos']=='27' and v['bazel']=='9.2.0:dd466352a3e4d3581b8898740ee1ff208866ccbe25f8d367c5dcb950219587e6', 'Toolchain lock changed'
+assert x==v['xcode'] and m.split('.')[0]==v['macos'] and platform.machine()=='arm64', 'Toolchain mismatch'
+assert ram>=10 and free>=20, 'Insufficient resources for bounded build'
+if not all(presence.values()):
+    raise SystemExit('STOP: add TELEGRAM_API_ID and TELEGRAM_API_HASH as Secret variables in Codemagic telegram_build group; no placeholder or credential extraction permitted')
+print('FULL BUILD GATE PASS: device-unsigned, jobs=3, memory=HOST_RAM*.65; no signing/deployment',flush=True)
+CM_GATE
+cc -std=c11 -Wall -Wextra -Werror Tests/HorizonStartup/storage_policy_test.c -o "$RUNNER_TEMP/horizon-storage-test"
+"$RUNNER_TEMP/horizon-storage-test"
+python3 Tests/HorizonStartup/test_source.py
+python3 Tests/HorizonTransfer/test_policy.py
+python3 Tests/XiaofeijiSettings/test_settings.py
+python3 Tests/ChatGPTIntegration/test_integration.py
+python3 Tests/GroupOwnDeletePolicy/run_tests.py
+
+set -eu
+git submodule sync --recursive
+git config submodule.submodules/TgVoipWebrtc/tgcalls.url https://github.com/TelegramMessenger/tgcalls.git
+if git submodule status --recursive | python3 -c 'import sys; s=sys.stdin.read(); sys.exit(0 if s and all(line.startswith(" ") for line in s.splitlines()) else 1)'; then
+  echo "All recursive submodules already at pinned revisions; no duplicate download"
+else
+  git submodule update --init --recursive --depth 1 --jobs 3
+git submodule status --recursive | python3 -c 'import sys; s=sys.stdin.read(); assert s and all(line.startswith(" ") for line in s.splitlines()), "Unpinned submodule state"'
+fi
+python3 - <<'PY'
+import shutil
+free = shutil.disk_usage('.').free // (1024**3)
+print(f'Free disk after dependencies: {free} GiB')
+assert free >= 12, 'Less than 12 GiB left for compilation; stopping safely'
+PY
+
+set -eu
+umask 077
+cleanup() {
+  rm -f "$RUNNER_TEMP/horizon-configuration.json"
+  rm -rf build-input/configuration-repository build-input/configuration-repository-workdir
+  # rules_python marks extracted toolchains read-only. Restore owner write
+  # permission before removal; preserve the original build exit status.
+  if [ -d "$RUNNER_TEMP/horizon-bazel" ]; then
+    chmod -R u+w "$RUNNER_TEMP/horizon-bazel" 2>/dev/null || true
+    rm -rf "$RUNNER_TEMP/horizon-bazel"
+  fi
+}
+trap 'status=$?; cleanup; exit "$status"' EXIT
+python3 - <<'PY'
+import json, os, re, sys
+from types import SimpleNamespace
+sys.path.insert(0, 'build-system/Make')
+from BazelLocation import locate_bazel
+from Make import BazelCommandLine, resolve_configuration
+import PostboxImportCheck
+api_id = os.environ['TELEGRAM_API_ID']
+api_hash = os.environ['TELEGRAM_API_HASH']
+if not re.fullmatch(r'[1-9][0-9]*', api_id) or not re.fullmatch(r'[0-9a-fA-F]{32}', api_hash):
+    raise SystemExit('Missing or invalid Telegram repository secrets; values are not displayed')
+config_path = os.path.join(os.environ['RUNNER_TEMP'], 'horizon-configuration.json')
+with open(config_path, 'w') as f:
+    json.dump(dict(bundle_id='org.h3412310.horizonchat', api_id=api_id, api_hash=api_hash,
+        team_id='3Z4WM6S986', is_internal_build='true', is_appstore_build='false',
+        appstore_id='0', app_specific_url_scheme='horizonchat', premium_iap_product_id='',
+        enable_siri=False, enable_icloud=False,
+        selfsign_app_group_identifier="group.c62c547e05ec8894.2"), f)
+if PostboxImportCheck.run(os.getcwd()) != 0:
+    raise SystemExit('Postbox import precheck failed')
+bazel = locate_bazel(os.getcwd(), None, None)  # Exact versions.json version + SHA256.
+command = BazelCommandLine(bazel, False, False, os.path.join(os.environ['RUNNER_TEMP'], 'horizon-bazel'))
+# Upstream build CLI does not expose disableProvisioningProfiles for build;
+# its BazelCommandLine implementation does. No signing/account operation occurs.
+resolve_configuration(os.getcwd(), command, SimpleNamespace(configurationPath=config_path,
+    gitCodesigningRepository=None, codesigningInformationPath=None, xcodeManagedCodesigning=True), None)
+mode = os.environ.get('BUILD_MODE', 'simulator')
+if mode not in ('simulator', 'device-analysis', 'device-unsigned'):
+    raise SystemExit('Invalid build mode')
+command.set_configuration('debug_arm64' if mode.startswith('device-') else 'debug_sim_arm64')
+command.set_disable_provisioning_profiles()
+command.set_build_number(int(os.environ['GITHUB_RUN_NUMBER']))
+command.set_custom_target('//Telegram:Telegram')
+command.common_args = [a for a in command.common_args if a != '--verbose_failures']
+command.common_build_args += ['--jobs=3', '--local_resources=memory=HOST_RAM*.65',
+    '--features=apple.skip_codesign_simulator_bundles', '--noverbose_failures']
+if mode.startswith('device-'):
+    # CI-only unsigned archive opt-in. Keep normal device signing checks intact.
+    # The upstream codesigning_args and codesigning_command both return early
+    # for disable_legacy_signing, including imported/nested frameworks.
+    import hashlib, pathlib, subprocess
+    rules = pathlib.Path('build-system/bazel-rules/rules_apple')
+    assert subprocess.check_output(['git', '-C', str(rules), 'rev-parse', 'HEAD'], text=True).strip() == '485016eb5b0948cc17307064e7977a6d68e94046'
+    path = rules / 'apple/internal/ios_rules.bzl'
+    original = path.read_text()
+    assert hashlib.sha256(original.encode()).hexdigest() == 'b6776b1c10a2c965f01259dd95ebe1b045afc5e22b3446b8ae81d44f11c3a7da', 'Pinned rule changed; review required'
+    before = '    if platform_prerequisites.platform.is_device:\n        processor_partials.append(\n            partials.provisioning_profile_partial('
+    after = '    if (platform_prerequisites.platform.is_device and\n        not ("horizon.unsigned_device_archive" in features and\n             "disable_legacy_signing" in features)):\n        processor_partials.append(\n            partials.provisioning_profile_partial('
+    assert original.count(before) == 6, 'Unexpected provisioning partial call sites'
+    path.write_text(original.replace(before, after))
+    print('CI-only unsigned iOS provisioning embedding opt-in applied at six audited call sites; no profile is supplied or fabricated')
+    command.common_build_args += ['--features=disable_legacy_signing',
+        '--features=horizon.unsigned_device_archive']
+    if mode == 'device-analysis':
+        command.common_build_args += ['--nobuild']
+    else:
+        # Analysis gate must pass on this exact source/configuration before compile.
+        command.common_build_args += ['--nobuild']
+        command.invoke_build()
+        command.common_build_args.remove('--nobuild')
+# No remote/disk-cache service, no subcommand dump, no configuration upload.
+command.invoke_build()
+if mode == 'device-analysis':
+    with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+        f.write('## Unsigned device analysis passed\n\n'
+                '`//Telegram:Telegram`, `debug_arm64`, disableProvisioningProfiles + '
+                '`disable_legacy_signing`, `--nobuild`. No device code was compiled; '
+                'no IPA was produced, signed or uploaded. Full device compilation and signing remain unverified.\n')
+PY
+python3 - <<'PY'
+import os, pathlib, plistlib, zipfile
+if os.environ.get('BUILD_MODE') == 'device-analysis':
+    raise SystemExit(0)
+archive = pathlib.Path('bazel-bin/Telegram/Telegram.ipa')
+assert archive.is_file(), 'Full application archive was not produced'
+if os.environ.get('BUILD_MODE') == 'device-unsigned':
+    import hashlib, shutil, struct, subprocess, tempfile
+    checked = 0
+    with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory() as temp:
+        names = z.namelist()
+        assert not any(n.endswith('.mobileprovision') for n in names), 'Unexpected embedded provisioning profile'
+        main = plistlib.loads(z.read('Payload/Telegram.app/Info.plist'))
+        assert main['CFBundleIdentifier'] == 'org.h3412310.horizonchat'
+        assert main['CFBundleDisplayName'] == '小飞机', 'Incorrect visible application name'
+        for name in names:
+            if name.endswith(('.app/Info.plist', '.appex/Info.plist')):
+                info = plistlib.loads(z.read(name))
+                if 'CFBundleExecutable' in info:
+                    assert info.get('HorizonAppGroupIdentifier') == 'group.c62c547e05ec8894.2', 'Missing selfsign group configuration'
+                    assert info.get('CFBundleSupportedPlatforms') == ['iPhoneOS'], 'Non-device embedded application'
+                    assert info['CFBundleIdentifier'].startswith('org.h3412310.horizonchat'), 'Unexpected embedded application identifier'
+            if name.endswith('/'):
+                continue
+            data = z.read(name)
+            if data[:4] != b'\xcf\xfa\xed\xfe':
+                assert data[:4] not in (b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca', b'\xfe\xed\xfa\xce', b'\xce\xfa\xed\xfe'), 'Unexpected non-arm64 or fat Mach-O'
+                continue
+            magic, cpu, subtype, kind, ncmds, size, flags, reserved = struct.unpack_from('<8I', data)
+            assert cpu == 0x0100000c, 'Non-arm64 Mach-O'
+            offset, device = 32, False
+            for _ in range(ncmds):
+                cmd, length = struct.unpack_from('<II', data, offset)
+                assert length >= 8 and offset + length <= len(data)
+                if cmd == 0x32:
+                    assert struct.unpack_from('<I', data, offset + 8)[0] == 2, 'Non-iOS Mach-O platform'
+                    device = True
+                if cmd == 0x25:
+                    device = True
+                offset += length
+            assert device, 'Missing iPhoneOS Mach-O deployment platform'
+            path = pathlib.Path(temp) / 'check-binary'
+            path.write_bytes(data)
+            signature = subprocess.run(['codesign', '-dv', str(path)], capture_output=True, text=True)
+            details = signature.stdout + signature.stderr
+            assert 'Authority=' not in details, 'Developer-signed binary in unsigned archive'
+            assert signature.returncode == 0 or 'not signed at all' in details, 'Unable to inspect signature'
+            assert signature.returncode != 0 or 'Signature=adhoc' in details, 'Unexpected non-ad-hoc signature'
+            checked += 1
+    assert checked > 0, 'No device Mach-O executable validated'
+    output = pathlib.Path(os.environ['CM_BUILD_OUTPUT_DIR'])
+    output.mkdir(exist_ok=True)
+    target = output / 'HorizonChat-unsigned-arm64.ipa'
+    # Compress only after all IPA/Mach-O/identifier/signature checks passed.
+    with zipfile.ZipFile(archive) as source, zipfile.ZipFile(target, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as dest:
+        for item in source.infolist():
+            item.compress_type = zipfile.ZIP_DEFLATED
+            with source.open(item) as src, dest.open(item, 'w') as dst:
+                shutil.copyfileobj(src, dst, 1024*1024)
+    assert target.stat().st_size < 500_000_000, 'Deflated IPA still exceeds conservative 500 MB artifact limit'
+    assert zipfile.ZipFile(target).testzip() is None, 'Deflated IPA integrity failed' 
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+        f.write(f'## Unsigned iPhoneOS arm64 archive validated\n\nSource: `{os.environ["GITHUB_SHA"]}`. Checked {checked} arm64 iPhoneOS Mach-O files and embedded app identifiers. No provisioning profile or developer identity used. Linker ad-hoc signatures may remain; this is NOT a signed installable IPA.\n\nSHA256: `{digest}`. Only the deflated IPA is retained under the Codemagic personal account retention policy; no raw configuration, caches, dSYMs or profiles. Compiled Telegram API identity is inherently extractable from any binary.\n')
+    raise SystemExit(0)
+with zipfile.ZipFile(archive) as z:
+    info = plistlib.loads(z.read('Payload/Telegram.app/Info.plist'))
+    assert info['CFBundleIdentifier'] == 'org.h3412310.horizonchat'
+    assert info.get('CFBundleSupportedPlatforms') == ['iPhoneSimulator'], 'Not a simulator baseline'
+    assert 'Payload/Telegram.app/Telegram' in z.namelist(), 'Main executable absent'
+with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+    f.write('## Full Telegram simulator baseline compiled\n\n'
+            'Target: `//Telegram:Telegram`, `debug_sim_arm64`, including the TelegramUI dependency on ManualAITranslation.\n\n'
+            'Custom bundle: `org.h3412310.horizonchat`. This is NOT a device IPA and is NOT installable on an iPhone. '
+            'No binary, raw configuration, dSYM, cache or Release is uploaded. '
+            'Simulator archive is temporary; compiled Telegram API identity is inherently extractable from a binary.\n\n'
+            'A device build still requires suitable profiles/certificates for the custom app and extensions. '
+            'No Apple account changes were made. Horizon Chat display name/icon remain follow-up work before distribution.\n')
+PY
+
+
+cp "$GITHUB_STEP_SUMMARY" "$CM_BUILD_OUTPUT_DIR/BUILD-SUMMARY.md"

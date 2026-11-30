@@ -1,0 +1,19 @@
+# Manual only. User-owned API identity comes only from the encrypted UI group.
+workflows:
+  telegram-device-unsigned:
+    name: Telegram full device unsigned (bounded M2)
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: "27.1"
+      groups:
+        - telegram_build
+      vars:
+        CM_RECURSIVE_SUBMODULE_INIT: "false"
+        CM_CLONE_DEPTH: "5"
+    scripts:
+      - name: Gated full Telegram iPhoneOS arm64 unsigned build
+        script: bash ci/codemagic-device-unsigned.sh
+    artifacts:
+      - $CM_BUILD_OUTPUT_DIR/HorizonChat-unsigned-arm64.ipa
+      - $CM_BUILD_OUTPUT_DIR/BUILD-SUMMARY.md
