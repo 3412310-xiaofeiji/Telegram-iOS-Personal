@@ -16,6 +16,7 @@ base='19804a6dc2881c17fde01144703fa2a5c2a096b3'
 subprocess.run(['git','merge-base','--is-ancestor',base,'HEAD'],check=True)
 changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
 reviewed = {
+    'third-party/td/build-td-bazel.sh': '0f3991455e7c4ad8c52f7d9ac936d53d7217f89b0e8e997ce9a3a6440053755b',
     '.gitmodules': '40c628d6cf83557c40687c61aa501e23733862103c2f946a6f1f0c92ce584f8a',
     'submodules/SettingsUI/Sources/XiaofeijiSettingsController.swift': '286fad40aab2e85b46e65608ee7972c6100dec1ee1c2bd651fc29ee1f88dd76e',
     'Tests/ChatGPTIntegration/test_integration.py': '952e6d2abc85eea6b36c33941be76c50e31e32a997f418de89bbb5e75ecdc2a7',
