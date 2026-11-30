@@ -33,7 +33,7 @@ for forbidden in ['deleteMessages', 'clearHistory', 'JSONEncoder', 'JSONDecoder'
 # Fixed baseline fingerprints work in CI's intentional depth-1 checkout.
 fingerprints = {
     'submodules/TelegramCore/Sources/TelegramEngine/AccountData/RegisterNotificationToken.swift': '65759100342c52ee74fa027d3c1ea6b33922e5ebe80e1fd93cf7f9f4c608896b',
-    'Telegram/NotificationService/Sources/NotificationService.swift': '2e059fc3e29dc694a5935cec55526e72217b55870e16cbada528bfb949ec5988',
+    'Telegram/NotificationService/Sources/NotificationService.swift': '43e3971f420bdb80d427f620d7d2c4e1b5f561ea7302004a565d3bc573eea429',
 }
 for p, expected_hash in fingerprints.items():
     assert hashlib.sha256((root/p).read_bytes()).hexdigest() == expected_hash, p

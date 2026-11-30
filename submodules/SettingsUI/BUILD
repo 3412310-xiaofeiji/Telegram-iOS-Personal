@@ -14,6 +14,7 @@ swift_library(
     deps = [
         "//PersonalTranslation:ManualAITranslation",
         "//PersonalChatGPTTranslation:ChatGPTTranslation",
+        "//submodules/BuildConfig:BuildConfig",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/AsyncDisplayKit:AsyncDisplayKit",
         "//submodules/Display:Display",

@@ -22,6 +22,41 @@ import CoreServices
 import ImageIO
 import UniformTypeIdentifiers
 
+// Horizon notification presentation policy. Independent implementation; no provider credentials.
+// Shared defaults are opt-in and affect presentation only, never account routing/decryption.
+private enum HorizonNotificationPrivacy {
+    static let hideAccountKey = "horizon.notifications.hideRecipientAccountName"
+    static let cleanupKey = "horizon.notifications.cleanupLegacyEmpty"
+
+    static func enabled(_ key: String) -> Bool {
+        guard let identifier = Bundle.main.bundleIdentifier,
+              let separator = identifier.range(of: ".", options: .backwards) else {
+            return false
+        }
+        let base = String(identifier[..<separator.lowerBound])
+        let group = BuildConfig.appGroupIdentifier(baseAppBundleId: base)
+        return UserDefaults(suiteName: group)?.bool(forKey: key) ?? false
+    }
+
+    static func cleanLegacyEmptyNotifications() {
+        guard enabled(cleanupKey) else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { notifications in
+            let ids = notifications.compactMap { notification -> String? in
+                let content = notification.request.content
+                // Never delete a real message just because it has the legacy marker.
+                guard content.threadIdentifier == "empty-notification",
+                      content.title.isEmpty, content.subtitle.isEmpty, content.body.isEmpty,
+                      content.attachments.isEmpty, content.sound == nil else { return nil }
+                return notification.request.identifier
+            }
+            if !ids.isEmpty {
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
+        }
+    }
+}
+
 private let queue = Queue()
 
 private var installedSharedLogger = false
@@ -616,7 +651,7 @@ private struct NotificationContent: CustomStringConvertible {
         
         //Logger.shared.log("NotificationService", "Generating final content: \(self.description)")
 
-        let names = NotificationNames(title: self.title, senderName: self.sender?.name, silent: self.silent, recipientAccountName: self.recipientAccountName)
+        let names = NotificationNames(title: self.title, senderName: self.sender?.name, silent: self.silent, recipientAccountName: HorizonNotificationPrivacy.enabled(HorizonNotificationPrivacy.hideAccountKey) ? nil : self.recipientAccountName)
 
         if let title = names.title {
             content.title = title
@@ -2710,6 +2745,7 @@ final class NotificationService: UNNotificationServiceExtension {
         let episode = String(UInt32.random(in: 0 ..< UInt32.max), radix: 16)
         self.episode = episode
         
+        HorizonNotificationPrivacy.cleanLegacyEmptyNotifications()
         self.initialContent = request.content
         self.contentHandler = contentHandler
 

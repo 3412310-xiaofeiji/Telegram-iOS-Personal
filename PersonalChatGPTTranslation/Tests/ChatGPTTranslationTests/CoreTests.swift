@@ -88,7 +88,7 @@ class SIWCTestCase: XCTestCase {
     func seeded(_ storage: MemoryStorage, expired: Bool = false, scopes: Set<String> = ["openid", "resource.invoke", "chatgpt.tokens.use.direct"]) throws {
         let credential = Credential(clientID: "oaiapp_test", subject: "subject", accessToken: "old-access",
             refreshToken: "old-refresh", idToken: "previously.validated.token",
-            expiresAt: Date().addingTimeInterval(expired ? -1 : 3600), scopes: scopes)
+            expiresAt: Date().addingTimeInterval(expired ? -1 : 3600), scopes: scopes, refreshBlocked: nil)
         try storage.write(JSONEncoder().encode(credential), account: "connection.primary.credential")
         try storage.write(json(["clientID": "oaiapp_test", "subject": "subject"]), account: "connection.primary.registration")
     }
@@ -138,11 +138,11 @@ final class StorageBoundaryTests: XCTestCase {
     }
     func testStoredCredentialValidatesHeaderSafeTokenAndSizes() throws {
         let valid = Credential(clientID: "oaiapp_test", subject: "subject", accessToken: "safe-access",
-            refreshToken: "safe-refresh", idToken: "retained.signed.token", expiresAt: Date(), scopes: ["openid"])
+            refreshToken: "safe-refresh", idToken: "retained.signed.token", expiresAt: Date(), scopes: ["openid"], refreshBlocked: nil)
         XCTAssertNoThrow(try valid.validateStored())
         for token in ["", "bad\r\nAuthorization:injected", String(repeating: "x", count: 16_385)] {
             let invalid = Credential(clientID: valid.clientID, subject: valid.subject, accessToken: token,
-                refreshToken: valid.refreshToken, idToken: valid.idToken, expiresAt: valid.expiresAt, scopes: valid.scopes)
+                refreshToken: valid.refreshToken, idToken: valid.idToken, expiresAt: valid.expiresAt, scopes: valid.scopes, refreshBlocked: valid.refreshBlocked)
             XCTAssertThrowsError(try invalid.validateStored())
         }
     }

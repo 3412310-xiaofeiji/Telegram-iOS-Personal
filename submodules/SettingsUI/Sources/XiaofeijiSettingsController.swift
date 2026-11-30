@@ -13,6 +13,7 @@ import DeviceAccess
 import SwiftUI
 import ManualAITranslation
 import ChatGPTTranslation
+import BuildConfig
 
 private final class XiaofeijiSettingsArguments {
     let action: (Int32) -> Void
@@ -91,6 +92,12 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
             context.sharedContext.applicationBindings.openSettings()
         case 23:
             pushImpl?(notificationsAndSoundsController(context: context, exceptionsList: nil))
+        case 25, 26:
+            guard let bundle = Bundle.main.bundleIdentifier,
+                  let defaults = UserDefaults(suiteName: BuildConfig.appGroupIdentifier(baseAppBundleId: bundle)) else { return }
+            let key = id == 25 ? "horizon.notifications.hideRecipientAccountName" : "horizon.notifications.cleanupLegacyEmpty"
+            defaults.set(!defaults.bool(forKey: key), forKey: key)
+            refresh.set(0)
         case 33:
             context.sharedContext.applicationBindings.presentNativeController(ChatGPTTranslationPresentation.settingsController())
         case 31:
@@ -142,6 +149,10 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
             add(22, 2, .action("打开系统通知设置"))
             add(23, 2, .action("消息通知与声音"))
             add(24, 2, .text(status + "\n继续使用 Telegram 原生通知注册、消息解密与通知扩展。第三方推送不能通过复制 Swiftgram 的证书或身份启用：需要本 bundle 对应的有效推送 entitlement、签名描述文件及服务端 APNs 配置。自签包能否离线收推送仍待真机验证，本页不把授权成功当作推送可用。"))
+            let notificationDefaults = Bundle.main.bundleIdentifier.flatMap { UserDefaults(suiteName: BuildConfig.appGroupIdentifier(baseAppBundleId: $0)) }
+            add(25, 2, .check("通知隐藏接收账户名称", notificationDefaults?.bool(forKey: "horizon.notifications.hideRecipientAccountName") ?? false))
+            add(26, 2, .check("清理旧版空通知占位（兼容）", notificationDefaults?.bool(forKey: "horizon.notifications.cleanupLegacyEmpty") ?? false))
+            add(27, 2, .text("以上仅处理已送达通知的显示，默认关闭；隐藏接收账户名不等于隐藏全部消息内容，兼容清理仅移除完全空白的旧占位。离线推送未验证：需要目标 App ID 的合法 Push profile、匹配环境和 Telegram 自己 API application 设置中的 APNs provider certificate；Signulous 签名证书本身不是 provider 资格。LiveContainer 不支持远程推送。"))
             add(30, 3, .header("翻译"))
             add(31, 3, .action("手动 API Key 翻译设置"))
             add(32, 3, .text("此项是已有的手动 API Key 服务，不是 ChatGPT 帐号登录；仅手动选中文本并逐次确认才外发，可能按服务商 API 计费。不会静默改走付费 API。"))
