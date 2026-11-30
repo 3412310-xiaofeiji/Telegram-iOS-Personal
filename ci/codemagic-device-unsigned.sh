@@ -16,6 +16,8 @@ base='19804a6dc2881c17fde01144703fa2a5c2a096b3'
 subprocess.run(['git','merge-base','--is-ancestor',base,'HEAD'],check=True)
 changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
 reviewed = {
+    'submodules/TelegramUI/Sources/GroupOwnMessageDeletionScreen.swift': '9cdc3418386f4d2c062bd4dd0174c22cc68e84f726ad864b172585f7c08af45e',
+    'Tests/GroupOwnDeletePolicy/test_ui_compile_contract.py': '4de2be8acb3dc9300acf71b8255693b0242d1320fda2f5c3e7af6386206f1f55',
     'third-party/td/build-td-bazel.sh': '0f3991455e7c4ad8c52f7d9ac936d53d7217f89b0e8e997ce9a3a6440053755b',
     '.gitmodules': '40c628d6cf83557c40687c61aa501e23733862103c2f946a6f1f0c92ce584f8a',
     'submodules/SettingsUI/Sources/XiaofeijiSettingsController.swift': '286fad40aab2e85b46e65608ee7972c6100dec1ee1c2bd651fc29ee1f88dd76e',
@@ -70,6 +72,7 @@ python3 Tests/HorizonStartup/test_source.py
 python3 Tests/HorizonTransfer/test_policy.py
 python3 Tests/XiaofeijiSettings/test_settings.py
 python3 Tests/ChatGPTIntegration/test_integration.py
+python3 Tests/GroupOwnDeletePolicy/test_ui_compile_contract.py
 python3 Tests/GroupOwnDeletePolicy/run_tests.py
 
 set -eu
@@ -159,6 +162,19 @@ if mode.startswith('device-'):
         command.common_build_args += ['--nobuild']
         command.invoke_build()
         command.common_build_args.remove('--nobuild')
+        # Compile the actual UI module (including the production deletion screen)
+        # before application assembly. This is not the Foundation-only policy test.
+        # Explicit iPhoneOS platform/CPU are required for a top-level swift_library;
+        # the application normally supplies these through its Apple transition.
+        print('UI COMPILE GATE START: real TelegramUI, iPhoneOS arm64; dependencies may take time', flush=True)
+        ui_args = ['--platforms=@build_bazel_apple_support//platforms:ios_arm64',
+            '--cpu=ios_arm64', '--apple_platform_type=ios', '--ios_minimum_os=15.0']
+        command.set_custom_target('//submodules/TelegramUI:TelegramUI')
+        command.common_build_args += ui_args
+        command.invoke_build()
+        del command.common_build_args[-len(ui_args):]
+        command.set_custom_target('//Telegram:Telegram')
+        print('UI COMPILE GATE PASS: actual production TelegramUI compiled; full application archive still required', flush=True)
 # No remote/disk-cache service, no subcommand dump, no configuration upload.
 command.invoke_build()
 if mode == 'device-analysis':

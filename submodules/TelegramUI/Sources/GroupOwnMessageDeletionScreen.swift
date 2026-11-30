@@ -5,6 +5,7 @@ import AsyncDisplayKit
 import Display
 import SwiftSignalKit
 import TelegramCore
+import PresentationDataUtils
 import AccountContext
 import AlertUI
 import ContextUI
@@ -23,7 +24,7 @@ final class GroupOwnMessageDeletionScreen: ViewController {
     private var identityText = ""
     private var readyCount: Int?
 
-    init(context: AccountContext, peerId: PeerId) {
+    init(context: AccountContext, peerId: EnginePeer.Id) {
         self.context = context
         self.session = context.engine.messages.groupOwnMessageDeletionSession(peerId: peerId)
         super.init(navigationBarPresentationData: nil)
@@ -104,7 +105,7 @@ final class GroupOwnMessageDeletionScreen: ViewController {
     }
     @objc private func confirmEveryone() {
         guard let count = readyCount, count > 0 else { return }
-        let alert = textAlertController(context: context, title: "确认群内删除本人消息？", text: "\(identityText)\n\n全群所有话题，不仅当前话题。本次扫描候选：\(count) 条。\n群内删除可能对所有成员生效，不可撤销；没有‘仅为我’模式。\n\n严格只删作者为当前账户本人的普通消息；不使用管理权限删他人，不清空群历史。每批重新验证本人作者与群资格，服务器拒绝即停止。取消只能停止未来批次，已发送请求可能生效。", actions: [
+        let alert = PresentationDataUtils.textAlertController(context: context, title: "确认群内删除本人消息？", text: "\(identityText)\n\n全群所有话题，不仅当前话题。本次扫描候选：\(count) 条。\n群内删除可能对所有成员生效，不可撤销；没有‘仅为我’模式。\n\n严格只删作者为当前账户本人的普通消息；不使用管理权限删他人，不清空群历史。每批重新验证本人作者与群资格，服务器拒绝即停止。取消只能停止未来批次，已发送请求可能生效。", actions: [
             TextAlertAction(type: .genericAction, title: "取消", action: {}),
             TextAlertAction(type: .destructiveAction, title: "确认不可撤销的群内删除", action: { [weak self] in
                 self?.session.confirm()
