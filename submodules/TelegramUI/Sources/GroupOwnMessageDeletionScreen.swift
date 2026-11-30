@@ -3,12 +3,12 @@ import Foundation
 import UIKit
 import AsyncDisplayKit
 import Display
-import Postbox
 import SwiftSignalKit
 import TelegramCore
 import AccountContext
 import AlertUI
 import ContextUI
+import LocalizedPeerData
 
 /// A separate current-chat screen: never a global Settings deletion action.
 final class GroupOwnMessageDeletionScreen: ViewController {
@@ -68,12 +68,13 @@ final class GroupOwnMessageDeletionScreen: ViewController {
         status.text = "正在确认账户与当前超级群…"
         subscription.set((session.state |> deliverOnMainQueue).start(next: { [weak self] in self?.render($0) }))
         let ownId = session.accountPeerId; let peerId = session.peerId
-        identitySubscription.set((context.account.postbox.transaction { transaction -> (String, String)? in
-            guard let own = transaction.getPeer(ownId), let target = transaction.getPeer(peerId) else { return nil }
-            return (EnginePeer(own).compactDisplayTitle, EnginePeer(target).compactDisplayTitle)
-        } |> deliverOnMainQueue).start(next: { [weak self] names in
+        identitySubscription.set((context.engine.data.get(
+            TelegramEngine.EngineData.Item.Peer.Peer(id: ownId),
+            TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
+        ) |> deliverOnMainQueue).start(next: { [weak self] own, target in
             guard let self else { return }
-            guard let names else { self.status.text = "无法确认账户或超级群；未扫描、未删除。"; return }
+            guard let own, let target else { self.status.text = "无法确认账户或超级群；未扫描、未删除。"; return }
+            let names = (own.compactDisplayTitle, target.compactDisplayTitle)
             self.identityText = "账户：\(names.0)\n超级群：\(names.1)"
             self.identity.text = self.identityText
             self.session.scan()
