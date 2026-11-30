@@ -1,48 +1,29 @@
-name: Personal translation preflight
-
+name: SIWC isolated validation
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 concurrency:
-  group: personal-translation-preflight
-  cancel-in-progress: true
-
+  group: siwc-validation-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  safety-and-tests:
-    # Standard arm64 label verified in actions/runner-images README.
-    # Never change to -large/-xlarge; no paid runners are authorized.
+  component:
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
           submodules: false
           persist-credentials: false
-      - name: Select required Xcode
-        run: sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
-      - name: Toolchain and storage preflight
+          sparse-checkout: |
+            PersonalChatGPTTranslation
+          sparse-checkout-cone-mode: true
+      - name: Select standard Xcode 27.1
         run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
           xcodebuild -version
           swift --version
-          sw_vers
-          df -h "$GITHUB_WORKSPACE"
-          python3 - <<'PY'
-          import json, subprocess
-          v = json.load(open('versions.json'))
-          actual = subprocess.check_output(['xcodebuild', '-version'], text=True).splitlines()[0].split()[1]
-          assert actual == v['xcode'], 'Xcode mismatch'
-          assert subprocess.check_output(['sw_vers', '-productVersion'], text=True).strip().split('.')[0] == v['macos'], 'macOS mismatch'
-          print('Matched upstream versions; no Telegram credentials requested.')
-          PY
-      - name: Unit tests (no API keys and no external provider calls)
-        working-directory: PersonalTranslation
-        run: swift test
-      - name: Compile iOS confirmation/settings surface without signing
-        working-directory: PersonalTranslation
-        run: |
-          xcodebuild -scheme ManualAITranslation -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/translation-derived" CODE_SIGNING_ALLOWED=NO build
-      # No IPA, release, dSYM, credentials or build-cache upload.
+      - name: Security tests and iOS Simulator compile only
+        working-directory: PersonalChatGPTTranslation
+        run: sh verify-on-macos.sh
