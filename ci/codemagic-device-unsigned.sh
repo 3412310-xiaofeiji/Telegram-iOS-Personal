@@ -38,6 +38,31 @@ if not all(presence.values()):
     raise SystemExit('STOP: add TELEGRAM_API_ID and TELEGRAM_API_HASH as Secret variables in Codemagic telegram_build group; no placeholder or credential extraction permitted')
 print('FULL BUILD GATE PASS: device-unsigned, jobs=3, memory=HOST_RAM*.65; no signing/deployment',flush=True)
 CM_GATE
+# Xcode's metal path can be a stub: require a real iPhoneOS AIR compile, not --find.
+python3 - <<'METAL_GATE'
+import os,pathlib,subprocess,tempfile
+sdk=subprocess.check_output(['xcrun','--sdk','iphoneos','--show-sdk-path'],text=True).strip()
+platform=subprocess.check_output(['xcrun','--sdk','iphoneos','--show-sdk-platform-path'],text=True).strip()
+assert pathlib.Path(sdk).is_dir() and platform.endswith('/iPhoneOS.platform'), 'Expected pinned Xcode iPhoneOS SDK'
+with tempfile.TemporaryDirectory(prefix='metal-gate-',dir=os.environ['RUNNER_TEMP']) as tmp:
+    source=pathlib.Path(tmp)/'probe.metal'
+    air=pathlib.Path(tmp)/'probe.air'
+    source.write_text('#include <metal_stdlib>\nusing namespace metal;\nkernel void horizon_probe(device uint *out [[buffer(0)]], uint i [[thread_position_in_grid]]) { out[i] = i; }\n')
+    command=['xcrun','--sdk','iphoneos','metal','-target','air64-apple-ios15.0','-isysroot',sdk,'-c',str(source),'-o',str(air)]
+    def probe():
+        air.unlink(missing_ok=True)
+        result=subprocess.run(command,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=120)
+        if result.returncode == 0 and air.is_file() and air.stat().st_size > 0:
+            return True
+        print('Metal real-compile probe failed (including possible Xcode stub):',result.stdout,flush=True)
+        return False
+    if not probe():
+        print('Installing missing Apple Metal Toolchain with official xcodebuild component downloader; no login/payment automation',flush=True)
+        subprocess.run(['xcodebuild','-downloadComponent','MetalToolchain'],stdin=subprocess.DEVNULL,check=True,timeout=900)
+        if not probe():
+            raise SystemExit('STOP: Metal Toolchain still cannot compile iPhoneOS AIR after official download; no shader skip or SDK override permitted')
+    print('METAL GATE PASS: real iPhoneOS AIR compiled; target air64-apple-ios15.0; selected Xcode/SDK unchanged',flush=True)
+METAL_GATE
 cc -std=c11 -Wall -Wextra -Werror Tests/HorizonStartup/storage_policy_test.c -o "$RUNNER_TEMP/horizon-storage-test"
 "$RUNNER_TEMP/horizon-storage-test"
 python3 Tests/HorizonStartup/test_source.py
