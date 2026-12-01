@@ -33,7 +33,8 @@ def ensure_reviewed_ancestor(base):
 ensure_reviewed_ancestor(base)
 changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
 reviewed = {
-    'submodules/TelegramUI/Sources/GroupOwnMessageDeletionScreen.swift': 'bd2ca2eebe7d96ac637d21a715704509d354e6d57640b73cde24b913f2a36323',
+'PersonalChatGPTTranslation/BUILD': '0a20123f51724d4f68b264e9f909061786b47e342c6e696150fa62f9cb2f2599',
+    'submodules/TelegramUI/Sources/GroupOwnMessageDeletionScreen.swift': '50ea5510b501c6acafb8a7a92d9a5f7cb0cf5877b4b87e46028ebe39454f0bd8',
     'Tests/GroupOwnDeletePolicy/test_ui_compile_contract.py': '4de2be8acb3dc9300acf71b8255693b0242d1320fda2f5c3e7af6386206f1f55',
     'third-party/td/build-td-bazel.sh': '0f3991455e7c4ad8c52f7d9ac936d53d7217f89b0e8e997ce9a3a6440053755b',
     '.gitmodules': '40c628d6cf83557c40687c61aa501e23733862103c2f946a6f1f0c92ce584f8a',
@@ -41,13 +42,13 @@ reviewed = {
     'Tests/ChatGPTIntegration/test_integration.py': '952e6d2abc85eea6b36c33941be76c50e31e32a997f418de89bbb5e75ecdc2a7',
     'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Authorization.swift': '766e66cf735362406ae41304658b9fb7b23629d5f6f5662635177ecf8604d02d',
     'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/ChatGPTSignInController.swift': 'a2ced06a2722e37cda4cb7a0501bbee5305d0984c71e5500c59610557a672be9',
-    'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Diagnostics.swift': 'c06a6f01c0a2da3d3938d466d0cfbbbc2c70ce76aa7e656767e7c4f5c7a06a77',
+    'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Diagnostics.swift': '983f70fdf2c87cc60acb8ce1dd1c93cfd522e965d9520ae9733a09137a6cc3ee',
     'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Presentation.swift': '365af87c9379976cc8c8899ace149cd0b6e4ef528cf7e07f0268a5a5fe684212',
     'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Primitives.swift': '46a07926a25102f70b06a37e85d3e5cb8ec12a68b1079ed2790b92e30bff3a13',
     'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Translation.swift': '862c3aa1967da87cb6b61b08b66f235d119268f9a59510765d829c8d72892bdf',
-    'PersonalChatGPTTranslation/Tests/ChatGPTTranslationTests/DiagnosticTests.swift': 'c15c112c6122b403d0b3e3b9190eb086e48e35dbf153be5b05f7e753d28e1514',
+    'PersonalChatGPTTranslation/Tests/ChatGPTTranslationTests/DiagnosticTests.swift': 'b863099eaea2a835f16feefbdf972f1f3ff745a94bd5f45c647f7dd4125b6611',
     'Tests/ChatGPTDiagnostics/test_diagnostics.py': '9c8b6ce93bcc46337b04b953610472f6c7ccb1003670b9dde71641eea0f05928',
-    'submodules/TelegramCore/Sources/TelegramEngine/Messages/GroupOwnMessageDeletion.swift': '6abeb055e3fd771d88bb96ef835e2199aabfbc055710a99950446d214ea5df1a',
+    'submodules/TelegramCore/Sources/TelegramEngine/Messages/GroupOwnMessageDeletion.swift': '6d5f8f09deb3b35b697b83c6ed666f8fe89c38182e6fd0e0248bb2c5a8472ec2',
 }
 assert set(changed)<= {'codemagic.yaml','ci/codemagic-device-unsigned.sh','ci/verify-pinned-submodules.py'} | set(reviewed), 'Unexpected source changes require review'
 import hashlib

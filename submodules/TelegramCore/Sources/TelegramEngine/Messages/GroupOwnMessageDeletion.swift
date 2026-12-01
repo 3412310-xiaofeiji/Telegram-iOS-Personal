@@ -24,6 +24,7 @@ public enum GroupOwnMessageDeletionState: Equatable {
 /// broadcast channels, private/secret chats, bot/anonymous/send-as or scheduled messages.
 public final class GroupOwnMessageDeletionSession {
     public private(set) var diagnosticFailureCode: GroupOwnMessageDeletionFailureCode = .none
+    public private(set) var diagnosticAcknowledgedBatches = 0
     public let accountPeerId: PeerId
     public let peerId: PeerId
     private let account: Account
@@ -294,6 +295,7 @@ public final class GroupOwnMessageDeletionSession {
             // AffectedMessages has no per-ID count. This is acknowledged submitted IDs,
             // NOT a claim that exactly N previously-existing messages were removed.
             do { try self.progress.acknowledge() } catch { self.fail("删除 ACK 状态异常；已停止。"); return }
+            self.diagnosticAcknowledgedBatches += 1
             let messageIds = ids.map { MessageId(peerId: self.peerId, namespace: Namespaces.Message.Cloud, id: $0) }
             self.rpc.set((self.account.postbox.transaction { transaction -> Void in
                 _internal_deleteMessages(transaction: transaction, mediaBox: self.account.postbox.mediaBox, ids: messageIds)

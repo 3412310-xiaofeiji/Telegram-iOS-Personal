@@ -3,7 +3,7 @@ load("@rules_cc//cc:objc_library.bzl", "objc_library")
 
 objc_library(
     name = "SystemFrameworks",
-    sdk_frameworks = ["Foundation", "Security", "CryptoKit", "Network", "UIKit", "SwiftUI", "SafariServices"],
+    sdk_frameworks = ["Foundation", "Security", "CryptoKit", "Network", "UIKit", "SwiftUI", "SafariServices", "UniformTypeIdentifiers"],
 )
 
 swift_library(

@@ -91,10 +91,10 @@ final class GroupOwnMessageDeletionScreen: ViewController {
         case .idle: break
         case let .scanning(examined, selected): log.record(.groupScan, processed: examined, total: selected)
         case let .ready(selected, examined): log.record(.groupReady, processed: examined, total: selected)
-        case let .deleting(acknowledged, skipped, total): log.record(.groupBatch, processed: acknowledged, total: total, skipped: skipped)
+        case let .deleting(acknowledged, skipped, total): log.record(.groupBatch, processed: acknowledged, total: total, skipped: skipped, batches: session.diagnosticAcknowledgedBatches)
         case let .waiting(seconds): log.record(.groupWaiting, pending: seconds)
-        case let .finished(acknowledged, skipped, total): log.record(.groupFinished, processed: acknowledged, total: total, skipped: skipped)
-        case let .cancelled(acknowledged, possiblyInFlight): log.record(.groupCancelled, processed: acknowledged, pending: possiblyInFlight)
+        case let .finished(acknowledged, skipped, total): log.record(.groupFinished, processed: acknowledged, total: total, skipped: skipped, batches: session.diagnosticAcknowledgedBatches)
+        case let .cancelled(acknowledged, possiblyInFlight): log.record(.groupCancelled, processed: acknowledged, pending: possiblyInFlight, batches: session.diagnosticAcknowledgedBatches)
         case let .failed(_, acknowledged, possiblyInFlight):
             let event: SIWCDiagnosticEvent
             switch session.diagnosticFailureCode {
@@ -104,7 +104,7 @@ final class GroupOwnMessageDeletionScreen: ViewController {
             case .access: event = .groupFailureAccess
             case .network: event = .groupFailureNetwork
             }
-            log.record(event, processed: acknowledged, pending: possiblyInFlight)
+            log.record(event, processed: acknowledged, pending: possiblyInFlight, batches: session.diagnosticAcknowledgedBatches)
         }
         everyone.isHidden = true; readyCount = nil
         switch state {

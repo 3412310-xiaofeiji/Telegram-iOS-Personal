@@ -23,7 +23,7 @@ public final class SIWCDiagnostics {
 
     public func record(_ event: SIWCDiagnosticEvent, error: Error? = nil,
                        http: Int? = nil, received: Int? = nil, accepted: Int? = nil,
-                       processed: Int? = nil, total: Int? = nil, skipped: Int? = nil, pending: Int? = nil) {
+                       processed: Int? = nil, total: Int? = nil, skipped: Int? = nil, pending: Int? = nil, batches: Int? = nil) {
         // No arbitrary error string, domain, userInfo or server message is ever formatted.
         let time = ISO8601DateFormatter().string(from: Date())
         var fields = [time, event.rawValue]
@@ -31,7 +31,7 @@ public final class SIWCDiagnostics {
         if let error = error { fields.append("safe_error=\(Self.safeError(error))") }
         if let received = received, (0...1024).contains(received) { fields.append("received=\(received)") }
         if let accepted = accepted, (0...1024).contains(accepted) { fields.append("accepted=\(accepted)") }
-        for (key, value) in [("processed", processed), ("total", total), ("skipped", skipped), ("pending", pending)] {
+        for (key, value) in [("processed", processed), ("total", total), ("skipped", skipped), ("pending", pending), ("batches", batches)] {
             if let value = value, (0...10_000_000).contains(value) { fields.append("\(key)=\(value)") }
         }
         lock.lock(); defer { lock.unlock() }
@@ -49,6 +49,9 @@ public final class SIWCDiagnostics {
         HTTP 401: authentication; 403: permission/eligibility; 404/405/501: endpoint unsupported; 429: limit.
         These statuses do not prove subscription eligibility. No private-cookie or paid-key fallback.
         modelsUnsupportedSchema: catalog is not the supported plan-model schema; fail closed.
+        Group counts: processed=acknowledged IDs (scan: examined), total=candidates, skipped=revalidation skips.
+        batches=acknowledged delete RPC batches, NOT exact deleted-message count.
+        groupWaiting pending=server wait seconds; groupCancelled/groupFailure pending=possibly-in-flight IDs.
         ---
         """ + "\n" + (rows.isEmpty ? "No events in this app session." : rows.joined(separator: "\n"))
     }

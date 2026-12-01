@@ -19,6 +19,8 @@ final class DiagnosticTests: SIWCTestCase {
         XCTAssertEqual(log.snapshot().components(separatedBy: "modelsStart").count - 1, 160)
         log.clear()
         XCTAssertFalse(log.snapshot().contains("modelsStart"))
+        log.record(.groupBatch, processed: 200, total: 300, skipped: 0, batches: 2)
+        XCTAssertTrue(log.snapshot().contains("batches=2"))
     }
     func testCancellationAndSafeStatusClasses() {
         XCTAssertEqual(SIWCDiagnostics.safeError(SIWCError.backgroundCancelled), "background_cancelled")
