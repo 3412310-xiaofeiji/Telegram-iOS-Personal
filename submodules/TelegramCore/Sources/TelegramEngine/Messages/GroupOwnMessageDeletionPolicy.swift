@@ -27,11 +27,12 @@ public struct GroupOwnMessageDeletionPolicy {
     public private(set) var examined = 0
     public private(set) var complete = false
     public let pageLimit: Int
-    public init(account: Int64, peer: Int64, pageLimit: Int = 10000) {
-        self.account = account; self.peer = peer; self.pageLimit = pageLimit
+    public let channelPeer: Bool
+    public init(account: Int64, peer: Int64, pageLimit: Int = 10000, channelPeer: Bool = true) {
+        self.account = account; self.peer = peer; self.pageLimit = pageLimit; self.channelPeer = channelPeer
     }
     public func accepts(_ r: Record) -> Bool {
-        r.id > 0 && r.peer == peer && r.channelPeer && r.cloud && r.userAuthor && r.author == account && r.outgoing && r.regular
+        r.id > 0 && r.peer == peer && r.channelPeer == channelPeer && r.cloud && r.userAuthor && r.author == account && r.outgoing && r.regular
     }
     /// Empty server page only. Short pages, count estimates and placeholders are NOT proof.
     public mutating func consume(_ records: [Record]) throws -> [Int32] {
@@ -39,7 +40,7 @@ public struct GroupOwnMessageDeletionPolicy {
         guard records.count <= 100 else { throw Failure.invalidPage }
         var previous = offset == 0 ? Int64(Int32.max) + 1 : Int64(offset)
         for r in records {
-            guard r.peer == peer, r.channelPeer, r.cloud, r.id > 0, Int64(r.id) < previous else { throw Failure.invalidPage }
+            guard r.peer == peer, r.channelPeer == channelPeer, r.cloud, r.id > 0, Int64(r.id) < previous else { throw Failure.invalidPage }
             previous = Int64(r.id)
         }
         pages += 1; examined += records.count
@@ -52,7 +53,7 @@ public struct GroupOwnMessageDeletionPolicy {
         guard !requested.isEmpty, requested.count <= 100, requested.allSatisfy({ $0 > 0 }), requestedSet.count == requested.count else { throw Failure.invalidPage }
         var seen = Set<Int32>()
         for r in records {
-            guard requestedSet.contains(r.id), r.peer == peer, r.channelPeer, r.cloud, seen.insert(r.id).inserted else { throw Failure.invalidPage }
+            guard requestedSet.contains(r.id), r.peer == peer, r.channelPeer == channelPeer, r.cloud, seen.insert(r.id).inserted else { throw Failure.invalidPage }
         }
         return records.filter(accepts).map { $0.id }
     }

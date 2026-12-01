@@ -46,7 +46,7 @@ struct ResponsesSSE {
             if payload == "[DONE]" {
                 guard completed else { throw SIWCError.interrupted }; continue
             }
-            guard let event = try JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any],
+            guard let event = (try? JSONSerialization.jsonObject(with: Data(payload.utf8))) as? [String: Any],
                   let type = event["type"] as? String else { throw SIWCError.protocolViolation }
             guard !completed else { throw SIWCError.protocolViolation }
             switch type {
@@ -82,7 +82,7 @@ public actor ChatGPTTranslator {
     }
     private func loadModels() async throws -> [ChatGPTModel] {
         let data = try await authorization.sendAuthorized(url: Wire.models, maximumBytes: 262_144)
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let models = object["models"] as? [[String: Any]], models.count <= 1024 else {
             authorization.diagnostics.record(.modelsUnsupportedSchema, error: SIWCError.protocolViolation)
             throw SIWCError.protocolViolation
@@ -99,6 +99,18 @@ public actor ChatGPTTranslator {
     }
     public func translate(_ input: ChatGPTTranslationInput, targetLanguage: String,
                           modelSlug: String, confirmed: Bool) async throws -> String {
+        authorization.diagnostics.record(.translationStart)
+        do {
+            let output = try await performTranslation(input, targetLanguage: targetLanguage, modelSlug: modelSlug, confirmed: confirmed)
+            authorization.diagnostics.record(.translationSucceeded)
+            return output
+        } catch {
+            authorization.diagnostics.record(.translationFailed, error: error)
+            throw error
+        }
+    }
+    private func performTranslation(_ input: ChatGPTTranslationInput, targetLanguage: String,
+                                    modelSlug: String, confirmed: Bool) async throws -> String {
         try input.validate()
         guard confirmed else { throw SIWCError.consentRequired }
         guard !targetLanguage.isEmpty, targetLanguage.utf8.count <= 35,

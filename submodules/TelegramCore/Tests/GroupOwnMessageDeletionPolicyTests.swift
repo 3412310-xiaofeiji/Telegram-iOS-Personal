@@ -157,6 +157,23 @@ final class GroupOwnMessageDeletionPolicyTests: XCTestCase {
         XCTAssertNil(Policy.floodSeconds("FLOOD_WAIT_bad"))
         XCTAssertNil(Policy.floodSeconds("MESSAGE_DELETE_FORBIDDEN"))
     }
+    func testGlobalMessageIDSpaceRequiresExactPeerAndOwnAuthor() throws {
+        var p = Policy(account: 10, peer: 20, channelPeer: false)
+        let own = Policy.Record(id: 100, peer: 20, author: 10, channelPeer: false)
+        let other = Policy.Record(id: 99, peer: 20, author: 90, channelPeer: false)
+        XCTAssertEqual(try p.consume([own, other]), [100])
+        XCTAssertFalse(p.accepts(Policy.Record(id: 98, peer: 20, author: nil, channelPeer: false)))
+        XCTAssertFalse(p.accepts(Policy.Record(id: 98, peer: 20, author: 10, channelPeer: false, outgoing: false)))
+        XCTAssertThrowsError(try p.consume([Policy.Record(id: 98, peer: 30, author: 10, channelPeer: false)]))
+        XCTAssertThrowsError(try p.revalidated([Policy.Record(id: 100, peer: 30, author: 10, channelPeer: false)], requested: [100]))
+    }
+    func testChannelAndGlobalIDSpacesCannotBeMixed() throws {
+        let channel = Policy(account: 10, peer: 20)
+        let global = Policy(account: 10, peer: 20, channelPeer: false)
+        XCTAssertFalse(channel.accepts(Policy.Record(id: 10, peer: 20, author: 10, channelPeer: false)))
+        XCTAssertFalse(global.accepts(Policy.Record(id: 10, peer: 20, author: 10, channelPeer: true)))
+        XCTAssertThrowsError(try global.revalidated([Policy.Record(id: 10, peer: 20, author: 10)], requested: [10]))
+    }
     func testHundredThousandMixedHistoryRecordsBoundedPagesAndStableIDs() throws {
         var p = Policy(account: 10, peer: 20)
         var selected = 0

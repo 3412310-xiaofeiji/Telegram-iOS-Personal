@@ -17,6 +17,26 @@ final class IntegrationSecurityTests: SIWCTestCase {
         }
     }
 
+    func testOpaquePolicyDoesNotInvalidateUnexpiredTokenInsideRefreshWindow() async throws {
+        let storage = MemoryStorage(); try seeded(storage)
+        let old = try JSONDecoder().decode(Credential.self, from: storage.read("connection.primary.credential")!)
+        let valid = Credential(clientID: old.clientID, subject: old.subject, accessToken: old.accessToken,
+            refreshToken: old.refreshToken, idToken: old.idToken, expiresAt: Date().addingTimeInterval(60),
+            scopes: old.scopes, refreshBlocked: true)
+        try storage.write(JSONEncoder().encode(valid), account: "connection.primary.credential")
+        let auth = ChatGPTAuthorization(transport: MockTransport { request in
+            XCTAssertEqual(request.url, Wire.models, "Unknown policy must never trigger refresh")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "application/json")
+            return (try json(["models": []]), 200)
+        }, storage: storage)
+        _ = try await ChatGPTTranslator(authorization: auth).models()
+        let log = auth.diagnostics.snapshot()
+        XCTAssertTrue(log.contains("credentialNearExpiry"))
+        XCTAssertTrue(log.contains("permissionGranted"))
+        XCTAssertFalse(log.contains("refreshStart"))
+        XCTAssertFalse(log.contains("refreshPolicyBlocked"))
+    }
+
     func testPresenceOfUnknownRefreshFieldSurvivesRotation() async throws {
         for opaque: Any in [NSNull(), 1790036132, "2026-11-30T10:00:00Z", ["unknown": true]] {
             let storage = MemoryStorage(); try seeded(storage, expired: true)

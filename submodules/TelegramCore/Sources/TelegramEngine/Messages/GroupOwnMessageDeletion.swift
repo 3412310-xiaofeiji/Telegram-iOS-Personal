@@ -2,7 +2,12 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
+import MtProtoKit
 internal import TelegramApi
+
+public enum OwnMessageDeletionChatKind: Int { case unsupported = 0, supergroup = 1, basicGroup = 2, privateChat = 3 }
+public enum OwnMessageDeletionMode: Int { case onlyMe = 0, everyone = 1 }
+public enum OwnMessageDeletionDiagnosticEvent { case capability, scanPage, preview, confirmation, revalidate, submit, acknowledged }
 
 public enum GroupOwnMessageDeletionFailureCode {
     case none, safetyValidation, rateLimit, permission, access, network
@@ -20,11 +25,18 @@ public enum GroupOwnMessageDeletionState: Equatable {
 }
 
 /// Main-queue owned, immutable account + peer. Retain until terminal state; cancel on UI close.
-/// Whole CURRENT SUPERGROUP only, all topics (threadId nil). No migration, basic groups,
-/// broadcast channels, private/secret chats, bot/anonymous/send-as or scheduled messages.
+/// CURRENT chat only: supergroups (all topics), basic groups, ordinary private cloud chats.
+/// Never follows migration, broadcasts, secret chats, bots, anonymous/send-as or scheduled messages.
 public final class GroupOwnMessageDeletionSession {
     public private(set) var diagnosticFailureCode: GroupOwnMessageDeletionFailureCode = .none
     public private(set) var diagnosticAcknowledgedBatches = 0
+    public private(set) var chatKind: OwnMessageDeletionChatKind = .unsupported
+    public private(set) var deletionMode: OwnMessageDeletionMode?
+    public var diagnosticEvent: ((OwnMessageDeletionDiagnosticEvent) -> Void)?
+    public var diagnosticPages: Int { policy.pages }
+    public var diagnosticExamined: Int { policy.examined }
+    public var diagnosticSelected: Int { selected }
+    public var diagnosticSkipped: Int { skipped }
     public let accountPeerId: PeerId
     public let peerId: PeerId
     private let account: Account
@@ -35,6 +47,7 @@ public final class GroupOwnMessageDeletionSession {
     private var policy: GroupOwnMessageDeletionPolicy
     private var inputPeer: Api.InputPeer?
     private var inputChannel: Api.InputChannel?
+    private var inputUser: Api.InputUser?
     private var ledgerURL: URL?
     private var writer: FileHandle?
     private var reader: FileHandle?
@@ -93,8 +106,9 @@ public final class GroupOwnMessageDeletionSession {
     public func scan() {
         precondition(Thread.isMainThread)
         guard phase == 0 else { return }
-        guard peerId.namespace == Namespaces.Peer.CloudChannel, accountPeerId.namespace == Namespaces.Peer.CloudUser else {
-            fail("仅支持当前超级群；普通群、广播频道、私聊和秘密聊天暂不支持。"); return
+        guard [Namespaces.Peer.CloudChannel, Namespaces.Peer.CloudGroup, Namespaces.Peer.CloudUser].contains(peerId.namespace),
+              accountPeerId.namespace == Namespaces.Peer.CloudUser, peerId != accountPeerId else {
+            fail("仅支持当前普通群、超级群或普通用户私聊；秘密聊天、收藏和广播频道不支持。"); return
         }
         phase = 1
         rpc.set((account.postbox.transaction { transaction -> (Peer?, Peer?) in
@@ -102,12 +116,23 @@ public final class GroupOwnMessageDeletionSession {
         } |> deliverOnMainQueue).start(next: { [weak self] peers in
             guard let self, self.phase == 1 else { return }
             guard let own = peers.1 as? TelegramUser, own.botInfo == nil,
-                  let channel = peers.0 as? TelegramChannel, case .group = channel.info,
-                  channel.participationStatus == .member,
-                  let input = apiInputPeer(channel), let inputChannel = apiInputChannel(channel) else {
-                self.fail("无法确认当前账户、超级群成员身份或 AccessHash；未扫描、未删除。普通群暂不支持。"); return
+                  let target = peers.0, target.id == self.peerId, let input = apiInputPeer(target) else {
+                self.fail("无法确认当前账户与当前聊天；未扫描、未删除。"); return
             }
-            self.inputPeer = input; self.inputChannel = inputChannel
+            if self.peerId.namespace == Namespaces.Peer.CloudChannel, let channel = target as? TelegramChannel, case .group = channel.info,
+               channel.participationStatus == .member, let channelInput = apiInputChannel(channel) {
+                self.chatKind = .supergroup; self.inputChannel = channelInput
+            } else if self.peerId.namespace == Namespaces.Peer.CloudGroup, let group = target as? TelegramGroup, group.membership == .Member,
+                      group.migrationReference == nil, !group.flags.contains(.deactivated) {
+                self.chatKind = .basicGroup
+            } else if self.peerId.namespace == Namespaces.Peer.CloudUser, let user = target as? TelegramUser, user.botInfo == nil,
+                      user.id != self.accountPeerId,
+                      let userInput = apiInputUser(user) {
+                self.chatKind = .privateChat; self.inputUser = userInput
+            } else { self.fail("当前聊天类型、成员身份或访问凭据不支持；不会迁移或改删其他会话。"); return }
+            self.policy = GroupOwnMessageDeletionPolicy(account: self.accountPeerId.toInt64(), peer: self.peerId.toInt64(), channelPeer: self.chatKind == .supergroup)
+            self.inputPeer = input
+            self.diagnosticEvent?(.capability)
             do {
                 let directory = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
                     .appendingPathComponent("GroupOwnMessageDeletion", isDirectory: true)
@@ -128,8 +153,37 @@ public final class GroupOwnMessageDeletionSession {
     /// Server membership/type refresh before scan and EACH deletion batch. InputChannel
     /// and InputPeer stay fixed; no migration or linked-discussion expansion is performed.
     private func checkServerChannel(then: @escaping () -> Void) {
-        guard phase == 1 || phase == 3, let inputChannel else { return }
+        guard phase == 1 || phase == 3 else { return }
         let expectedPhase = phase
+        if chatKind == .basicGroup {
+            rpc.set((account.network.request(Api.functions.messages.getChats(id: [peerId.id._internalGetInt64Value()]), onFloodWaitError: { [weak self] in self?.flood($0) })
+            |> deliverOnMainQueue).start(next: { [weak self] result in
+                guard let self, self.phase == expectedPhase else { return }
+                let chats: [Api.Chat]
+                switch result { case let .chats(data): chats = data.chats; case let .chatsSlice(data): chats = data.chats }
+                guard chats.count == 1, case let .chat(data) = chats[0],
+                      data.id == self.peerId.id._internalGetInt64Value(), data.migratedTo == nil,
+                      data.flags & ((1 << 1) | (1 << 2) | (1 << 5)) == 0 else {
+                    self.fail("服务器无法确认同一普通群成员资格；不跟随升级迁移。"); return
+                }
+                Queue.mainQueue().async { [weak self] in guard self?.phase == expectedPhase else { return }; then() }
+            }, error: { [weak self] error in self?.wireFailure(error.errorDescription, context: "普通群能力复核失败。") }))
+            return
+        }
+        if chatKind == .privateChat, let inputUser {
+            rpc.set((account.network.request(Api.functions.users.getUsers(id: [inputUser]), onFloodWaitError: { [weak self] in self?.flood($0) })
+            |> deliverOnMainQueue).start(next: { [weak self] users in
+                guard let self, self.phase == expectedPhase else { return }
+                guard users.count == 1, case let .user(data) = users[0],
+                      data.id == self.peerId.id._internalGetInt64Value(),
+                      data.flags & ((1 << 13) | (1 << 14)) == 0 else {
+                    self.fail("服务器无法确认同一普通用户私聊；机器人或已删除用户不支持。"); return
+                }
+                Queue.mainQueue().async { [weak self] in guard self?.phase == expectedPhase else { return }; then() }
+            }, error: { [weak self] error in self?.wireFailure(error.errorDescription, context: "私聊能力复核失败。") }))
+            return
+        }
+        guard chatKind == .supergroup, let inputChannel else { fail("聊天能力不受支持。"); return }
         rpc.set((account.network.request(Api.functions.channels.getChannels(id: [inputChannel]), onFloodWaitError: { [weak self] in self?.flood($0) })
         |> deliverOnMainQueue).start(next: { [weak self] result in
             guard let self, self.phase == expectedPhase else { return }
@@ -163,6 +217,13 @@ public final class GroupOwnMessageDeletionSession {
                 // Do NOT use StoreMessage's fromId fallback as authorship proof.
                 if let from = data.fromId, case .peerUser = from { rawAuthor = from.peerId }
                 outgoing = data.flags & (1 << 1) != 0 && !message.flags.contains(.Incoming)
+                // Private TL messages may omit from_id. Only the exact ordinary private
+                // recipient + wire out bit + decoded own author can establish this case.
+                // Explicit from_id always wins; a conflicting sender is never repaired.
+                if self.chatKind == .privateChat, data.fromId == nil, outgoing,
+                   data.peerId.peerId == self.peerId, message.authorId == self.accountPeerId {
+                    rawAuthor = self.accountPeerId
+                }
                 regular = GroupOwnMessageDeletionPolicy.ordinaryWireMessage(flags: data.flags,
                     botMediated: data.viaBotId != nil || data.viaBusinessBotId != nil || data.guestchatViaFrom != nil,
                     signed: data.postAuthor != nil,
@@ -193,7 +254,7 @@ public final class GroupOwnMessageDeletionSession {
     }
     private func scanPage() {
         guard phase == 1, let inputPeer else { return }
-        guard policy.pages < policy.pageLimit else { fail("扫描达到安全页数上限，无法证明本群历史完整；当前版本不允许继续确认，也不会只删除已扫描部分。"); return }
+        guard policy.pages < policy.pageLimit else { fail("扫描达到安全页数上限，无法证明本聊天可访问历史完整；当前版本不允许继续确认，也不会只删除已扫描部分。"); return }
         promise.set(.scanning(examined: policy.examined, selected: selected))
         guard phase == 1 else { return }
         rpc.set((account.network.request(Api.functions.messages.getHistory(peer: inputPeer, offsetId: policy.offset, offsetDate: 0, addOffset: 0, limit: 100, maxId: 0, minId: 0, hash: 0), onFloodWaitError: { [weak self] in self?.flood($0) })
@@ -207,18 +268,23 @@ public final class GroupOwnMessageDeletionSession {
                 // FileHandle's throwing API prevents disk-full from silently truncating the plan.
                 try writer.write(contentsOf: data)
                 self.selected += ids.count
+                self.diagnosticEvent?(.scanPage)
                 if self.policy.complete {
                     try writer.synchronize(); try writer.close(); self.writer = nil
                     self.phase = 2
+                    self.diagnosticEvent?(.preview)
                     self.promise.set(.ready(selected: self.selected, examined: self.policy.examined))
                 } else { Queue.mainQueue().async { [weak self] in self?.scanPage() } }
             } catch { self.fail("扫描中出现占位消息(messageEmpty)、不完整分页、顺序异常或清单 IO 错误，无法证明历史扫描完整；未发送删除请求。") }
         }, error: { [weak self] error in self?.wireFailure(error.errorDescription, context: "服务器扫描失败；未发送删除请求。") }))
     }
-    /// Explicit irreversible GROUP confirmation only; no local-only mode exists.
-    public func confirm() {
+    /// Explicit irreversible confirmation; private/basic mode is chosen by the user, never inferred.
+    public func confirm(mode: OwnMessageDeletionMode) {
         precondition(Thread.isMainThread)
-        guard phase == 2, policy.complete, let url = ledgerURL else { return }
+        guard phase == 2, policy.complete, let url = ledgerURL,
+              chatKind != .unsupported, chatKind != .supergroup || mode == .everyone else { return }
+        deletionMode = mode
+        diagnosticEvent?(.confirmation)
         do { reader = try FileHandle(forReadingFrom: url) } catch { fail("候选清单不可读；未删除。"); return }
         phase = 3
         nextBatch()
@@ -251,8 +317,16 @@ public final class GroupOwnMessageDeletionSession {
     private func revalidate(_ ids: [Int32]) {
         // Every batch is fetched again from this same account. Never trust Postbox
         // presence, queue completion, server search's author filter, or outgoing alone.
-        guard phase == 3, let inputChannel else { return }
-        rpc.set((account.network.request(Api.functions.channels.getMessages(channel: inputChannel, id: ids.map { .inputMessageID(.init(id: $0)) }), onFloodWaitError: { [weak self] in self?.flood($0) })
+        guard phase == 3 else { return }
+        diagnosticEvent?(.revalidate)
+        let request: Signal<Api.messages.Messages, MTRpcError>
+        let inputIds = ids.map { Api.InputMessage.inputMessageID(.init(id: $0)) }
+        if chatKind == .supergroup, let inputChannel {
+            request = account.network.request(Api.functions.channels.getMessages(channel: inputChannel, id: inputIds), onFloodWaitError: { [weak self] in self?.flood($0) })
+        } else if chatKind == .basicGroup || chatKind == .privateChat {
+            request = account.network.request(Api.functions.messages.getMessages(id: inputIds), onFloodWaitError: { [weak self] in self?.flood($0) })
+        } else { fail("删除前聊天类型异常。"); return }
+        rpc.set((request
         |> deliverOnMainQueue).start(next: { [weak self] result in
             guard let self, self.phase == 3 else { return }
             do {
@@ -279,23 +353,36 @@ public final class GroupOwnMessageDeletionSession {
                     guard let self, self.phase == 3 else { return }
                     if allowed.isEmpty { self.nextBatch() } else { self.deleteBatch(allowed) }
                 }
-            } catch { self.fail("逐条本人身份/超级群删除资格复核失败；后续批次已停止。") }
+            } catch { self.fail("逐条本人身份/当前聊天删除资格复核失败；后续批次已停止。") }
         }, error: { [weak self] error in self?.wireFailure(error.errorDescription, context: "服务器身份复核失败；后续批次已停止。") }))
     }
     private func deleteBatch(_ ids: [Int32]) {
-        guard phase == 3, !ids.isEmpty, ids.count <= 100, let inputChannel else { return }
+        guard phase == 3, !ids.isEmpty, ids.count <= 100, let deletionMode else { return }
+        let request: Signal<Api.messages.AffectedMessages, MTRpcError>
+        if chatKind == .supergroup, let inputChannel, deletionMode == .everyone {
+            request = account.network.requestWithAdditionalData(Api.functions.channels.deleteMessages(channel: inputChannel, id: ids), automaticFloodWait: false, failOnServerErrors: true) |> map { $0.0 } |> mapError { $0.0 }
+        } else if chatKind == .basicGroup || chatKind == .privateChat {
+            let flags: Int32 = deletionMode == .everyone ? (1 << 0) : 0
+            request = account.network.requestWithAdditionalData(Api.functions.messages.deleteMessages(flags: flags, id: ids), automaticFloodWait: false, failOnServerErrors: true) |> map { $0.0 } |> mapError { $0.0 }
+        } else { fail("删除方式与聊天类型不匹配。"); return }
         do { try progress.begin(ids) } catch { fail("删除批次状态异常；已停止。"); return }
-        rpc.set((account.network.request(Api.functions.channels.deleteMessages(channel: inputChannel, id: ids), onFloodWaitError: { [weak self] in self?.flood($0) })
+        diagnosticEvent?(.submit)
+        rpc.set((request
         |> deliverOnMainQueue).start(next: { [weak self] result in
             guard let self, self.phase == 3 else { return }
             switch result {
             case let .affectedMessages(data):
-                self.account.stateManager.addUpdateGroups([.updateChannelPts(channelId: self.peerId.id._internalGetInt64Value(), pts: data.pts, ptsCount: data.ptsCount)])
+                if self.chatKind == .supergroup {
+                    self.account.stateManager.addUpdateGroups([.updateChannelPts(channelId: self.peerId.id._internalGetInt64Value(), pts: data.pts, ptsCount: data.ptsCount)])
+                } else {
+                    self.account.stateManager.addUpdateGroups([.updatePts(pts: data.pts, ptsCount: data.ptsCount)])
+                }
             }
             // AffectedMessages has no per-ID count. This is acknowledged submitted IDs,
             // NOT a claim that exactly N previously-existing messages were removed.
             do { try self.progress.acknowledge() } catch { self.fail("删除 ACK 状态异常；已停止。"); return }
             self.diagnosticAcknowledgedBatches += 1
+            self.diagnosticEvent?(.acknowledged)
             let messageIds = ids.map { MessageId(peerId: self.peerId, namespace: Namespaces.Message.Cloud, id: $0) }
             self.rpc.set((self.account.postbox.transaction { transaction -> Void in
                 _internal_deleteMessages(transaction: transaction, mediaBox: self.account.postbox.mediaBox, ids: messageIds)

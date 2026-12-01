@@ -28,7 +28,10 @@ assert 'exchange?.cancel()' in flow and 'public nonisolated func safariViewContr
 assert '127.0.0.1' in read(module + 'LoopbackCallback.swift')
 auth = read(module + 'Authorization.swift')
 assert 'refreshBlocked = c.contains(.earliest_refresh_at)' in auth
-assert 'guard old.refreshBlocked != true' in auth
+assert 'if old.refreshBlocked == true' in auth
+assert 'guard remaining > 0 else' in auth
+assert auth.index('if old.refreshBlocked == true') < auth.index('if remaining > 90')
+assert 'diagnostics.record(.refreshPolicyBlocked' in auth
 assert 'guard pending == nil, exchangeID == nil else' in auth
 assert 'prior?.refreshToken == nil || refresh_token != nil' in auth
 primitive = read(module + 'Primitives.swift')

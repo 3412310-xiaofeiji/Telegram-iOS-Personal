@@ -11,12 +11,13 @@ UI = (ROOT / 'submodules/TelegramUI/Sources/GroupOwnMessageDeletionScreen.swift'
 
 class PatchContractTests(unittest.TestCase):
     def test_no_unsafe_or_private_rpc(self):
-        self.assertNotRegex(WIRE, r'Api\.functions\.(?:messages\.(?:deleteMessages|getMessages|deleteHistory)|channels\.(?:deleteParticipantHistory|deleteHistory))\(')
+        self.assertNotRegex(WIRE, r'Api\.functions\.(?:messages\.(?:deleteHistory)|channels\.(?:deleteParticipantHistory|deleteHistory))\(')
         self.assertIn('Api.functions.channels.getMessages(channel: inputChannel', WIRE)
         self.assertIn('Api.functions.channels.deleteMessages(channel: inputChannel', WIRE)
     def test_channel_pts_only(self):
         self.assertIn('.updateChannelPts(channelId: self.peerId.id._internalGetInt64Value()', WIRE)
-        self.assertNotIn('.updatePts(', WIRE)
+        self.assertIn('.updatePts(', WIRE)
+        self.assertIn('if self.chatKind == .supergroup', WIRE)
         self.assertLess(WIRE.index('case let .affectedMessages(data):'), WIRE.index('_internal_deleteMessages('))
     def test_scan_then_explicit_confirm(self):
         self.assertIn('guard phase == 2, policy.complete', WIRE)
@@ -33,15 +34,16 @@ class PatchContractTests(unittest.TestCase):
         self.assertIn('try writer.write(contentsOf: data)', WIRE)
         self.assertIn('try writer.synchronize(); try writer.close()', WIRE)
         self.assertNotRegex(WIRE, r'print\(|Logger\.|\.text\.data')
-    def test_default_flood_wait_not_disabled(self):
-        self.assertNotIn('automaticFloodWait: false', WIRE)
+    def test_read_waits_but_destructive_rpc_never_blindly_retries(self):
+        self.assertEqual(WIRE.count('automaticFloodWait: false, failOnServerErrors: true'), 2)
         self.assertIn('onFloodWaitError:', WIRE)
         self.assertIn('FLOOD_WAIT_', POLICY)
         self.assertNotRegex(WIRE, r'(?:sleep|usleep)\(')
     def test_ui_no_private_or_fake_local_mode(self):
-        self.assertNotIn('GroupOwnMessageDeletionMode', UI + WIRE)
+        self.assertIn('OwnMessageDeletionMode', UI + WIRE)
         self.assertNotIn('confirmLocal', UI)
-        self.assertIn('Namespaces.Peer.CloudChannel', UI)
+        self.assertIn('TelegramGroup', UI)
+        self.assertIn('Namespaces.Peer.CloudUser', UI)
         self.assertIn('case .group = channel.info', UI)
         self.assertNotIn('import Postbox', UI)
         self.assertNotIn('.postbox', UI)
@@ -50,8 +52,8 @@ class PatchContractTests(unittest.TestCase):
         self.assertIn('own.compactDisplayTitle', UI)
         self.assertIn('target.compactDisplayTitle', UI)
         self.assertIn('import LocalizedPeerData', UI)
-        self.assertIn('可能对所有成员生效', UI)
-        self.assertIn('thread=nil', UI)
+        self.assertIn('为所有成员删除本人消息', UI)
+        self.assertIn('超级群包括所有话题', UI)
         self.assertIn('close.bottomAnchor.constraint', UI)
         self.assertIn('session.cancel(); dismiss()', UI)
         self.assertIn('override func dismiss(completion:', UI)

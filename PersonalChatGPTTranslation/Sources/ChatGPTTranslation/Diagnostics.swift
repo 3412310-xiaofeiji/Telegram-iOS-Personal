@@ -7,9 +7,13 @@ public enum SIWCDiagnosticEvent: String {
     case authorizationStart, authorizationReady, authorizationBrowserPresented
     case authorizationCallbackReceived, authorizationCallbackValidated, authorizationSucceeded, authorizationFailed
     case authorizationCancelledUser, authorizationCancelledBackground, authorizationCancelledTask, authorizationCancelledView
+    case groupEntryMenu, groupEntry, groupCapability, groupScanPage, groupPreview, groupConfirmationPrompt
+    case groupConfirmation, groupConfirmationCancelled, groupRevalidate, groupSubmit, groupAcknowledged
     case groupScan, groupReady, groupBatch, groupWaiting, groupFinished, groupCancelled
     case groupFailurePermission, groupFailureAccess, groupFailureRateLimit, groupFailureNetwork, groupFailureSafety
+    case credentialValid, credentialNearExpiry, credentialExpired, refreshPolicyBlocked, refreshStart, permissionGranted
     case tokenHTTP, refreshHTTP, modelsStart, modelsHTTP, modelsParsed, modelsFailed
+    case translationStart, translationSucceeded, translationFailed
     case modelsUnsupportedSchema, responsesHTTP, permissionMissing
     case modelsCancelledBackground, modelsCancelledView, translationCancelledBackground
 }
@@ -23,17 +27,39 @@ public final class SIWCDiagnostics {
 
     public func record(_ event: SIWCDiagnosticEvent, error: Error? = nil,
                        http: Int? = nil, received: Int? = nil, accepted: Int? = nil,
-                       processed: Int? = nil, total: Int? = nil, skipped: Int? = nil, pending: Int? = nil, batches: Int? = nil) {
+                       processed: Int? = nil, total: Int? = nil, skipped: Int? = nil, pending: Int? = nil, batches: Int? = nil,
+                       metadata: SIWCResponseMetadata? = nil, pages: Int? = nil, chatType: Int? = nil, deleteMode: Int? = nil,
+                       excluded: Int? = nil) {
         // No arbitrary error string, domain, userInfo or server message is ever formatted.
         let time = ISO8601DateFormatter().string(from: Date())
         var fields = [time, event.rawValue]
         if let http = http, (100...599).contains(http) { fields.append("http=\(http)") }
         if let error = error { fields.append("safe_error=\(Self.safeError(error))") }
+        if let limit = error as? SIWCResponseLimitError {
+            // All fields are numeric or closed enums; never stringify a header or the error.
+            if (100...599).contains(limit.http) { fields.append("response_http=\(limit.http)") }
+            fields.append("content_type=\(limit.content.rawValue)")
+            fields.append("limit_phase=\(limit.phase.rawValue)")
+            fields.append("declared_bytes=\(limit.declared)")
+            fields.append("received_bytes=\(limit.received)")
+            fields.append("cap_bytes=\(limit.cap)")
+        }
+        if let metadata = metadata {
+            fields.append("http_phase=\(metadata.completed ? "completed" : "headers")")
+            fields.append("content_type=\(metadata.content.rawValue)")
+            fields.append("declared_bytes=\(metadata.declared)")
+            fields.append("received_bytes=\(metadata.received)")
+            fields.append("cap_bytes=\(metadata.cap)")
+        }
         if let received = received, (0...1024).contains(received) { fields.append("received=\(received)") }
         if let accepted = accepted, (0...1024).contains(accepted) { fields.append("accepted=\(accepted)") }
         for (key, value) in [("processed", processed), ("total", total), ("skipped", skipped), ("pending", pending), ("batches", batches)] {
             if let value = value, (0...10_000_000).contains(value) { fields.append("\(key)=\(value)") }
         }
+        if let pages = pages, (0...10_000).contains(pages) { fields.append("pages=\(pages)") }
+        if let chatType = chatType, (0...3).contains(chatType) { fields.append("chat_type=\(chatType)") }
+        if let deleteMode = deleteMode, (0...1).contains(deleteMode) { fields.append("delete_mode=\(deleteMode)") }
+        if let excluded = excluded, (0...1_000_000).contains(excluded) { fields.append("excluded=\(excluded)") }
         lock.lock(); defer { lock.unlock() }
         sequence += 1
         rows.append("\(sequence) " + fields.joined(separator: " "))
@@ -42,14 +68,22 @@ public final class SIWCDiagnostics {
     public func snapshot() -> String {
         lock.lock(); defer { lock.unlock() }
         return """
-        ChatGPT translation / own-group-deletion safe diagnostics v1
+        ChatGPT translation / own-group-deletion safe diagnostics v2
         Local memory only; last 160 events; cleared on app restart or manual clear.
+        Earlier events overwritten: \(max(0, sequence - rows.count)).
         No OAuth code/token/cookie/API key, callback URL, identity, body or chat text.
         Endpoints: official OAuth; models=/v1/models; responses=/v1/responses.
         HTTP 401: authentication; 403: permission/eligibility; 404/405/501: endpoint unsupported; 429: limit.
         These statuses do not prove subscription eligibility. No private-cookie or paid-key fallback.
+        accountPlanPermission/permissionGranted only confirm local scope names, never endpoint eligibility.
+        HTTP metadata: finite content_type class; declared_bytes=-1 means unknown; received_bytes is observed, not total.
+        limit_phase=declared_length rejects before receipt; received_bytes overflow observes cap+1, never returns partial data.
+        refreshPolicyBlocked is a local expired-token safeguard; unknown refresh timing is never guessed.
         modelsUnsupportedSchema: catalog is not the supported plan-model schema; fail closed.
-        Group counts: processed=acknowledged IDs (scan: examined), total=candidates, skipped=revalidation skips.
+        Chat types: 0=unsupported, 1=supergroup, 2=basic group, 3=ordinary private cloud chat.
+        Delete modes: 0=only current account, 1=everyone/both; supergroups accept only mode 1.
+        excluded=scan records not selected; skipped=deletion-time revalidation skips; pages=completed history pages.
+        Group counts: processed=acknowledged IDs (scan/metadata: examined), total=candidates, skipped=revalidation skips.
         batches=acknowledged delete RPC batches, NOT exact deleted-message count.
         groupWaiting pending=server wait seconds; groupCancelled/groupFailure pending=possibly-in-flight IDs.
         ---
@@ -58,6 +92,7 @@ public final class SIWCDiagnostics {
     public func clear() { lock.lock(); defer { lock.unlock() }; rows.removeAll(); sequence = 0 }
 
     static func safeError(_ error: Error) -> String {
+        if error is SIWCResponseLimitError { return "response_too_large" }
         if error is CancellationError { return "task_cancelled" }
         if error is DecodingError { return "decode_failed" }
         if let e = error as? SIWCError {

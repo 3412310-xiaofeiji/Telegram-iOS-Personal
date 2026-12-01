@@ -6556,8 +6556,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
         self.navigationItem.titleView = self.chatTitleView
         self.chatTitleView?.tapAction = { [weak self] in
-            self?.openChatInfoFromHeader = true
-            self?.navigationButtonAction(.openChatInfo(expandAvatar: false, section: nil))
+            guard let self else { return }
+            let original = { [weak self] in
+                self?.openChatInfoFromHeader = true
+                self?.navigationButtonAction(.openChatInfo(expandAvatar: false, section: nil))
+            }
+            if !self.presentOwnMessageTools(openOriginal: original) { original() }
         }
         
         self.updateChatPresentationInterfaceState(animated: false, interactive: false, { state in
@@ -8799,7 +8803,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     @objc func moreButtonPressed() {
         self.moreBarButton.play()
-        self.moreBarButton.contextAction?(self.moreBarButton.containerNode, nil)
+        let original = { [weak self] in
+            guard let self else { return }
+            self.moreBarButton.contextAction?(self.moreBarButton.containerNode, nil)
+        }
+        if !self.presentOwnMessageTools(openOriginal: original) { original() }
     }
     
     public func beginClearHistory(type: InteractiveHistoryClearingType) {

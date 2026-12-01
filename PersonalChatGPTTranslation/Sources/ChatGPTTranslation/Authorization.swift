@@ -167,8 +167,11 @@ public actor ChatGPTAuthorization {
         request.httpBody = Wire.form(["grant_type": "authorization_code", "client_id": clientID,
             "code": code, "code_verifier": attempt.verifier, "redirect_uri": attempt.redirect.absoluteString,
             "resource": Wire.resource])
-        let (data, status) = try await transport.send(request, maximumBytes: 65_536)
-        diagnostics.record(.tokenHTTP, error: status == 200 ? nil : SIWCError.http(status), http: status)
+        let log = diagnostics
+        let (data, status) = try await transport.send(request, maximumBytes: 65_536, observe: { metadata in
+            log.record(.tokenHTTP, error: metadata.http == 200 ? nil : SIWCError.http(metadata.http),
+                       http: metadata.http, metadata: metadata)
+        })
         try Task.checkCancellation()
         guard status == 200 else { throw SIWCError.http(status) }
         let response = try JSONDecoder().decode(TokenResponse.self, from: data)
@@ -189,8 +192,18 @@ public actor ChatGPTAuthorization {
         try Task.checkCancellation()
         guard !credentialStorageFailed else { throw SIWCError.keychain }
         guard !signingOut, let old = try storedCredential() else { throw SIWCError.signedOut }
-        if old.expiresAt.timeIntervalSinceNow > 90 { return old }
-        guard old.refreshBlocked != true else { throw SIWCError.refreshPolicyUnknown }
+        let remaining = old.expiresAt.timeIntervalSinceNow
+        diagnostics.record(remaining > 90 ? .credentialValid : (remaining > 0 ? .credentialNearExpiry : .credentialExpired))
+        if old.refreshBlocked == true {
+            // Unknown earliest_refresh_at constrains refresh, NOT the validity of the access token.
+            // Do not apply the proactive refresh window to a token we cannot safely refresh.
+            guard remaining > 0 else {
+                diagnostics.record(.refreshPolicyBlocked, error: SIWCError.refreshPolicyUnknown)
+                throw SIWCError.refreshPolicyUnknown
+            }
+            return old
+        }
+        if remaining > 90 { return old }
         // Only responses without earliest_refresh_at use the legacy expiry-minus-90s schedule.
         guard pending == nil, exchangeID == nil else { throw SIWCError.busy }
         let capturedGeneration = generation
@@ -198,6 +211,7 @@ public actor ChatGPTAuthorization {
         if let existing = refresh { flight = existing }
         else {
             guard let refreshToken = old.refreshToken else { throw SIWCError.signedOut }
+            diagnostics.record(.refreshStart)
             let transport = self.transport, id = UUID()
             flight = (id, Task {
                 do {
@@ -205,8 +219,11 @@ public actor ChatGPTAuthorization {
                 request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
                 request.httpBody = Wire.form(["grant_type": "refresh_token", "client_id": old.clientID,
                     "refresh_token": refreshToken, "resource": Wire.resource])
-                let (data, status) = try await transport.send(request, maximumBytes: 65_536)
-                self.diagnostics.record(.refreshHTTP, error: status == 200 ? nil : SIWCError.http(status), http: status)
+                let log = self.diagnostics
+                let (data, status) = try await transport.send(request, maximumBytes: 65_536, observe: { metadata in
+                    log.record(.refreshHTTP, error: metadata.http == 200 ? nil : SIWCError.http(metadata.http),
+                               http: metadata.http, metadata: metadata)
+                })
                 try Task.checkCancellation()
                 if status != 200 {
                     let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -262,21 +279,27 @@ public actor ChatGPTAuthorization {
             diagnostics.record(.permissionMissing, error: SIWCError.planPermissionRequired)
             throw SIWCError.planPermissionRequired
         }
+        diagnostics.record(.permissionGranted)
         try Task.checkCancellation()
         let epoch = generation, id = UUID(), transport = self.transport
+        let log = diagnostics, event: SIWCDiagnosticEvent = url == Wire.models ? .modelsHTTP : .responsesHTTP
         var request = URLRequest(url: url)
         request.setValue("Bearer " + credential.accessToken, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body = body {
             request.httpMethod = "POST"; request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         }
-        let task = Task { try await transport.send(request, maximumBytes: maximumBytes) }
+        let task = Task {
+            try await transport.send(request, maximumBytes: maximumBytes, observe: { metadata in
+                log.record(event, error: metadata.http == 200 ? nil : SIWCError.http(metadata.http),
+                           http: metadata.http, metadata: metadata)
+            })
+        }
         requests[id] = task
         defer { requests[id] = nil }
         let (data, status) = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
-        diagnostics.record(url == Wire.models ? .modelsHTTP : .responsesHTTP,
-                           error: status == 200 ? nil : SIWCError.http(status), http: status)
         try Task.checkCancellation()
         guard generation == epoch, !signingOut else { throw SIWCError.cancelled }
         guard status == 200 else { throw SIWCError.http(status) }

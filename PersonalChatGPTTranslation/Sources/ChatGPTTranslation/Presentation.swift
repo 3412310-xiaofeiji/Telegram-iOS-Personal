@@ -40,6 +40,7 @@ private final class SignInHost: UIViewController {
 }
 
 private func safeSIWCMessage(_ error: Error) -> String {
+    if error is SIWCResponseLimitError { return "响应超过安全上限；未采用部分结果。请复制安全诊断查看 HTTP、内容类型与字节计数。" }
     if error is CancellationError { return "请求已取消。" }
     switch error as? SIWCError {
     case .cancelled: return "授权或请求已取消；请在本页安全诊断查看取消阶段。"
@@ -188,10 +189,10 @@ private struct ChatGPTDiagnosticsView: View {
             ScrollView { Text(text).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
         }
         .padding()
-        .navigationTitle("ChatGPT 安全诊断")
+        .navigationTitle("翻译与本人消息批删诊断")
         .onAppear { text = diagnostics.snapshot() }
         .fileExporter(isPresented: $exporting, document: document, contentType: .plainText,
-                      defaultFilename: "ChatGPT-safe-diagnostics") { result in
+                      defaultFilename: "current-chat-safe-diagnostics") { result in
             switch result {
             case .success: notice = "安全诊断已导出。"
             case .failure: notice = "导出未完成或已取消；没有自动上传。"

@@ -91,9 +91,54 @@ struct Credential: Codable {
     }
 }
 
+// Only finite classifications and numeric counters may leave the transport on a limit failure.
+// In particular: never retain response headers, URL, body, or server error descriptions here.
+public enum SIWCContentType: String {
+    case json, eventStream = "event_stream", html, other, missing
+    init(_ value: String?) {
+        guard let value = value else { self = .missing; return }
+        switch value.split(separator: ";", maxSplits: 1).first?.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "application/json": self = .json
+        case "text/event-stream": self = .eventStream
+        case "text/html": self = .html
+        default: self = .other
+        }
+    }
+}
+enum SIWCLimitPhase: String { case declaredLength = "declared_length", receivedBytes = "received_bytes" }
+struct SIWCResponseLimitError: Error {
+    let http: Int
+    let content: SIWCContentType
+    let declared: Int64
+    let received: Int
+    let cap: Int
+    let phase: SIWCLimitPhase
+}
+
+public struct SIWCResponseMetadata {
+    public let http: Int
+    public let content: SIWCContentType
+    public let declared: Int64
+    public let received: Int
+    public let cap: Int
+    public let completed: Bool
+}
+
 public protocol SIWCTransport {
     // Must reject redirects, use HTTPS and enforce the cap while receiving, not after allocation.
     func send(_ request: URLRequest, maximumBytes: Int) async throws -> (Data, Int)
+    func send(_ request: URLRequest, maximumBytes: Int,
+              observe: @escaping (SIWCResponseMetadata) -> Void) async throws -> (Data, Int)
+}
+public extension SIWCTransport {
+    // Existing injected transports remain source compatible; real HTTP also reports headers before receipt.
+    func send(_ request: URLRequest, maximumBytes: Int,
+              observe: @escaping (SIWCResponseMetadata) -> Void) async throws -> (Data, Int) {
+        let (data, status) = try await send(request, maximumBytes: maximumBytes)
+        observe(SIWCResponseMetadata(http: status, content: .missing, declared: -1,
+                                    received: data.count, cap: maximumBytes, completed: true))
+        return (data, status)
+    }
 }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -103,12 +148,21 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 public final class SIWCHTTP: SIWCTransport {
-    public init() {}
+    private let protocolClasses: [AnyClass]?
+    public init() { self.protocolClasses = nil }
+    // Test-only injection; production always uses the native HTTPS protocol implementation.
+    init(protocolClasses: [AnyClass]) { self.protocolClasses = protocolClasses }
     public func send(_ request: URLRequest, maximumBytes: Int) async throws -> (Data, Int) {
+        try await send(request, maximumBytes: maximumBytes, observe: { _ in })
+    }
+    public func send(_ request: URLRequest, maximumBytes: Int,
+                     observe: @escaping (SIWCResponseMetadata) -> Void) async throws -> (Data, Int) {
+        guard maximumBytes > 0, maximumBytes <= 1_048_576 else { throw SIWCError.network }
         guard let url = request.url, url.scheme == "https", url.user == nil, url.password == nil,
               ["auth.openai.com", "api.openai.com"].contains(url.host ?? ""),
               url.port == nil || url.port == 443 else { throw SIWCError.network }
         let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = protocolClasses
         config.httpCookieStorage = nil; config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil; config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -117,13 +171,26 @@ public final class SIWCHTTP: SIWCTransport {
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
         guard let response = response as? HTTPURLResponse else { throw SIWCError.network }
-        guard response.expectedContentLength <= Int64(maximumBytes) else { throw SIWCError.tooLarge }
+        let content = SIWCContentType(response.value(forHTTPHeaderField: "Content-Type"))
+        observe(SIWCResponseMetadata(http: response.statusCode, content: content,
+            declared: response.expectedContentLength, received: 0, cap: maximumBytes, completed: false))
+        func limit(_ phase: SIWCLimitPhase, received: Int) -> SIWCResponseLimitError {
+            SIWCResponseLimitError(http: response.statusCode, content: content,
+                declared: response.expectedContentLength, received: received, cap: maximumBytes, phase: phase)
+        }
+        guard response.expectedContentLength <= Int64(maximumBytes) else {
+            throw limit(.declaredLength, received: 0)
+        }
         var data = Data()
         for try await byte in bytes {
             try Task.checkCancellation()
-            guard data.count < maximumBytes else { throw SIWCError.tooLarge }
+            // AsyncBytes yields individual UInt8 values, not arbitrary network chunks.
+            // Exact-cap bodies succeed; the first extra byte fails without being appended.
+            guard data.count < maximumBytes else { throw limit(.receivedBytes, received: data.count + 1) }
             data.append(byte)
         }
+        observe(SIWCResponseMetadata(http: response.statusCode, content: content,
+            declared: response.expectedContentLength, received: data.count, cap: maximumBytes, completed: true))
         return (data, response.statusCode)
     }
 }
