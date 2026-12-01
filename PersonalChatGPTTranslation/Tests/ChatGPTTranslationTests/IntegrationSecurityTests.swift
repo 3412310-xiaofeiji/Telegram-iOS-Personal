@@ -31,10 +31,15 @@ final class IntegrationSecurityTests: SIWCTestCase {
         }, storage: storage)
         _ = try await ChatGPTTranslator(authorization: auth).models()
         let log = auth.diagnostics.snapshot()
-        XCTAssertTrue(log.contains("credentialNearExpiry"))
-        XCTAssertTrue(log.contains("permissionGranted"))
-        XCTAssertFalse(log.contains("refreshStart"))
-        XCTAssertFalse(log.contains("refreshPolicyBlocked"))
+        // The export header documents refreshPolicyBlocked even when it never occurred.
+        // Assert actual event rows, not explanatory prose, so this is a semantic guard.
+        let sections = log.components(separatedBy: "\n---\n")
+        XCTAssertEqual(sections.count, 2)
+        let events = sections.last ?? ""
+        XCTAssertTrue(events.contains(" credentialNearExpiry"))
+        XCTAssertTrue(events.contains(" permissionGranted"))
+        XCTAssertFalse(events.contains(" refreshStart"))
+        XCTAssertFalse(events.contains(" refreshPolicyBlocked"))
     }
 
     func testPresenceOfUnknownRefreshFieldSurvivesRotation() async throws {
