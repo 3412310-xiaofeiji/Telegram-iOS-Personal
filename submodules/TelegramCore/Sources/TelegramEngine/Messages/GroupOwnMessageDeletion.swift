@@ -360,10 +360,10 @@ public final class GroupOwnMessageDeletionSession {
         guard phase == 3, !ids.isEmpty, ids.count <= 100, let deletionMode else { return }
         let request: Signal<Api.messages.AffectedMessages, MTRpcError>
         if chatKind == .supergroup, let inputChannel, deletionMode == .everyone {
-            request = account.network.requestWithAdditionalData(Api.functions.channels.deleteMessages(channel: inputChannel, id: ids), automaticFloodWait: false, failOnServerErrors: true) |> map { $0.0 } |> mapError { $0.0 }
+            request = account.network.request(Api.functions.channels.deleteMessages(channel: inputChannel, id: ids), automaticFloodWait: false, failOnServerErrors: true)
         } else if chatKind == .basicGroup || chatKind == .privateChat {
             let flags: Int32 = deletionMode == .everyone ? (1 << 0) : 0
-            request = account.network.requestWithAdditionalData(Api.functions.messages.deleteMessages(flags: flags, id: ids), automaticFloodWait: false, failOnServerErrors: true) |> map { $0.0 } |> mapError { $0.0 }
+            request = account.network.request(Api.functions.messages.deleteMessages(flags: flags, id: ids), automaticFloodWait: false, failOnServerErrors: true)
         } else { fail("删除方式与聊天类型不匹配。"); return }
         do { try progress.begin(ids) } catch { fail("删除批次状态异常；已停止。"); return }
         diagnosticEvent?(.submit)
