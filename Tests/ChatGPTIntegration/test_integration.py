@@ -15,6 +15,9 @@ for fact in ['message.id.peerId.namespace == Namespaces.Peer.SecretChat', 'isPro
 assert 'ChatGPTTranslationPresentation.settingsController()' in page
 settings_action = page.split('case 33:', 1)[1].split('case 31:', 1)[0]
 assert re.search(r'Task\s*\{\s*@MainActor in\s*context\.sharedContext\.applicationBindings\.presentNativeController\(ChatGPTTranslationPresentation\.settingsController\(\)\)\s*\}', settings_action), 'Settings creation and presentation must share explicit MainActor isolation'
+manual_action = page.split('case 31:', 1)[1].split('default:', 1)[0]
+assert re.search(r'Task\s*\{\s*@MainActor in\s*let controller = UIHostingController\(rootView: NavigationView \{\s*ManualTranslationSettingsView\(\)\s*\}\)\s*context\.sharedContext\.applicationBindings\.presentNativeController\(controller\)\s*\}', manual_action), 'Manual translation settings must be created and presented on the same explicit MainActor'
+assert 'presentImpl' not in page, 'unused settings presenter must not be retained'
 assert 'ChatGPT 官方登录与翻译（实验性）' in page
 for build in ['submodules/SettingsUI/BUILD', 'submodules/TelegramUI/BUILD']:
     assert '//PersonalChatGPTTranslation:ChatGPTTranslation' in read(build)

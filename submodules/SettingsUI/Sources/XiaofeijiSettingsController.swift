@@ -63,7 +63,6 @@ private struct XiaofeijiSettingsEntry: ItemListNodeEntry {
 // Exact bundle + group gating excludes official builds and every extension.
 public func xiaofeijiSettingsController(context: AccountContext) -> ViewController {
     let refresh = ValuePromise<Int>(0, ignoreRepeated: false)
-    var presentImpl: ((ViewController) -> Void)?
     let arguments = XiaofeijiSettingsArguments(action: { id in
         guard HorizonTransferPolicy.isSupported else { return }
         switch id {
@@ -76,10 +75,14 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
                 context.sharedContext.applicationBindings.presentNativeController(ChatGPTTranslationPresentation.settingsController())
             }
         case 31:
-            let controller = UIHostingController(rootView: NavigationView {
-                ManualTranslationSettingsView()
-            })
-            context.sharedContext.applicationBindings.presentNativeController(controller)
+            // ManualTranslationSettingsView is @MainActor. Create and present it on the same
+            // explicit main actor used by the neighboring translation settings entries (iOS 15).
+            Task { @MainActor in
+                let controller = UIHostingController(rootView: NavigationView {
+                    ManualTranslationSettingsView()
+                })
+                context.sharedContext.applicationBindings.presentNativeController(controller)
+            }
         default:
             break
         }
@@ -117,8 +120,5 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
         return (state, (list, arguments))
     }
     let controller = ItemListController(context: context, state: signal)
-    presentImpl = { [weak controller] value in
-        controller?.present(value, in: .window(.root))
-    }
     return controller
 }
