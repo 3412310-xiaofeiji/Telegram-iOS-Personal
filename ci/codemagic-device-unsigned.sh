@@ -272,14 +272,39 @@ if os.environ.get('BUILD_MODE') == 'device-unsigned':
     output = pathlib.Path(os.environ['CM_BUILD_OUTPUT_DIR'])
     output.mkdir(exist_ok=True)
     target = output / 'HorizonChat-unsigned-arm64.ipa'
-    # Compress only after all IPA/Mach-O/identifier/signature checks passed.
-    with zipfile.ZipFile(archive) as source, zipfile.ZipFile(target, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as dest:
-        for item in source.infolist():
-            item.compress_type = zipfile.ZIP_DEFLATED
-            with source.open(item) as src, dest.open(item, 'w') as dst:
-                shutil.copyfileobj(src, dst, 1024*1024)
-    assert target.stat().st_size < 500_000_000, 'Deflated IPA still exceeds conservative 500 MB artifact limit'
-    assert zipfile.ZipFile(target).testzip() is None, 'Deflated IPA integrity failed' 
+    # Never mutate source ZipInfo: ZipFile.open uses its compression/CRC metadata.
+    # Debug Bazel IPAs can contain ZIP_STORED members; interpreting those as
+    # DEFLATE produced zlib.error despite the source passing the checks above.
+    import copy
+    pending = target.with_suffix('.ipa.partial')
+    target.unlink(missing_ok=True)
+    pending.unlink(missing_ok=True)
+    try:
+        with zipfile.ZipFile(archive) as source, zipfile.ZipFile(pending, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6, allowZip64=True) as dest:
+            assert source.testzip() is None, 'Source IPA CRC integrity failed'
+            source_items = source.infolist()
+            assert len({item.filename for item in source_items}) == len(source_items), 'Duplicate source IPA members'
+            for item in source_items:
+                output_item = copy.copy(item)  # Preserve modes/symlinks, timestamps and extra fields.
+                output_item.compress_type = zipfile.ZIP_DEFLATED
+                with source.open(item) as src, dest.open(output_item, 'w', force_zip64=True) as dst:
+                    shutil.copyfileobj(src, dst, 1024*1024)
+        assert pending.stat().st_size < 500_000_000, 'Deflated IPA still exceeds conservative 500 MB artifact limit'
+        with zipfile.ZipFile(archive) as source, zipfile.ZipFile(pending) as result:
+            assert result.testzip() is None, 'Deflated IPA CRC integrity failed'
+            assert source.namelist() == result.namelist(), 'Repacked IPA member list changed'
+            for item in source.infolist():
+                packed = result.getinfo(item.filename)
+                assert (item.file_size, item.CRC, item.external_attr) == (packed.file_size, packed.CRC, packed.external_attr), 'Repacked IPA content or permissions changed'
+                with source.open(item) as src, result.open(packed) as dst:
+                    while True:
+                        chunk = src.read(1024*1024)
+                        assert chunk == dst.read(1024*1024), 'Repacked IPA bytes changed'
+                        if not chunk:
+                            break
+        pending.replace(target)  # Publish only a closed, fully verified archive.
+    finally:
+        pending.unlink(missing_ok=True)
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
         f.write(f'## Unsigned iPhoneOS arm64 archive validated\n\nSource: `{os.environ["GITHUB_SHA"]}`. Checked {checked} arm64 iPhoneOS Mach-O files and embedded app identifiers. No provisioning profile or developer identity used. Linker ad-hoc signatures may remain; this is NOT a signed installable IPA.\n\nSHA256: `{digest}`. Only the deflated IPA is retained under the Codemagic personal account retention policy; no raw configuration, caches, dSYMs or profiles. Compiled Telegram API identity is inherently extractable from any binary.\n')
