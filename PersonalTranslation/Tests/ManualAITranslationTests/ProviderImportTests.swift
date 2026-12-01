@@ -53,6 +53,24 @@ final class ProviderImportTests: XCTestCase {
         XCTAssertThrowsError(try BoundedKelivoZIP.files(Data(repeating: 0, count: 2_097_153)))
         XCTAssertThrowsError(try BoundedKelivoZIP.files(bytes.dropLast()))
     }
+    func testKelivoSavedEndpointsAndModelRoutingContracts() throws {
+        let bytes = try XCTUnwrap(Data(base64Encoded: SyntheticImportFixtures.reuseContracts))
+        let p = try ProviderImport.parse(bytes, zip: true)
+        XCTAssertEqual(p.providers.count, 6)
+        XCTAssertEqual(p.providers.map(\.metadata.endpoint), [
+            "https://synthetic.invalid/chat/completions",
+            "https://synthetic.invalid/responses",
+            "https://synthetic.invalid/v1/chat/completions",
+            "https://synthetic.invalid/proxy/v7/chat/completions",
+            "https://synthetic.invalid/chat/completions",
+            "https://synthetic.invalid/chat/completions"
+        ])
+        XCTAssertEqual(p.skipped[.modelRouting], 4) // alias, headers, body, protocol: never silently discarded
+        XCTAssertEqual(p.skipped[.invalidEndpoint], 1) // malformed active override
+        XCTAssertEqual(p.providers.last?.metadata.models, ["synthetic-model"]) // disabled alias is not sent
+        XCTAssertEqual(p.providers[1].metadata.wire, .responses)
+        XCTAssertEqual(p.providers[4].metadata.selectedModel, "synthetic-model") // harmless presentation remains usable
+    }
     func testVaultIsolationIncludesProviderAndEndpoint() throws {
         let a = provider(), b = provider()
         defer { try? ImportedVault.item(a).clear(); try? ImportedVault.item(b).clear() }

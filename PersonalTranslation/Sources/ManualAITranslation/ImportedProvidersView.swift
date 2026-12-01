@@ -16,7 +16,7 @@ import ChatGPTTranslation
             Section(header: Text("本机授权文件导入")) {
                 Button("从文件选择 auth.json / Kelivo ZIP") { preview = nil; pickFile = true }
                 Text("只在本机解析。导入不等于验证身份或请求可用；未知 OAuth、原生 Anthropic / Gemini / Vertex 不支持。不会上传整个文件或发起测试请求。")
-                Text("支持标准 OpenAI Chat Completions、Responses 及固定官方 Codex。自定义请求头/请求体、代理、多密钥配置会明确跳过。模型显示名、推理和工具偏好不移植，仅使用原始模型标识和标准翻译请求。")
+                Text("支持标准 OpenAI Chat Completions、Responses 及固定官方 Codex。自定义请求头/请求体、代理、多密钥配置会明确跳过；启用模型含别名或模型级协议/请求覆盖也跳过，不会静默改写。模型显示名、推理和工具偏好不移植，仅使用原始模型标识和标准翻译请求。")
             }
             if let pending = preview {
                 Section(header: Text("导入预览（尚未保存）")) {

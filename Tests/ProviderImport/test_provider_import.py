@@ -31,4 +31,30 @@ class ProviderImportSourceTests(unittest.TestCase):
   p=(S/'Presentation.swift').read_text()
   self.assertIn('guard capturedImportedSelection.isEmpty',p)
   self.assertIn('ForEach(imported.providers)',p)
+ def test_shared_diagnostics_cross_module_visibility(self):
+  s=(R/'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Presentation.swift').read_text()
+  self.assertIn('public struct ChatGPTDiagnosticsView: View',s)
+  shared=s.split('public struct ChatGPTDiagnosticsView: View',1)[1].split('private struct ChatGPTDiagnosticsRoot',1)[0]
+  self.assertIn('public init(diagnostics: SIWCDiagnostics, additionalReport: String = "")',shared)
+  self.assertIn('public var body: some View',shared)
+  self.assertIn('.fileExporter(',shared)
+  self.assertNotIn('struct ChatGPTDiagnosticsView', (S/'ImportedProvidersView.swift').read_text())
+ def test_saved_endpoint_and_model_override_contract_regression(self):
+  s=(S/'ProviderImport.swift').read_text()
+  self.assertIn('endpoint: savedBase + path',s)
+  self.assertNotIn('isBaseURL: true',s)
+  for pin in ['modelOverride["apiModelId"]','modelOverride["headers"]','modelOverride["body"]','modelOverride["oauthProtocol"]','try reject(.modelRouting)','for id in models']:
+   self.assertIn(pin,s)
+  f=(R/'PersonalTranslation/Tests/ManualAITranslationTests/SyntheticImportFixtures.swift').read_text()
+  raw=base64.b64decode(re.search(r'static let reuseContracts = "([^"]+)"',f)[1])
+  with zipfile.ZipFile(io.BytesIO(raw)) as z:
+   self.assertEqual(set(z.namelist()),{'settings.json','manifest.json'})
+   root=json.loads(z.read('settings.json')); configs=json.loads(root['provider_configs_v1'])
+   self.assertEqual(len(configs),11)
+   self.assertTrue(all(v['apiKey'].startswith('synthetic-') for v in configs.values()))
+   self.assertTrue(all(v['baseUrl'].startswith('https://synthetic.invalid') for v in configs.values()))
+   self.assertEqual(configs['alias']['modelOverrides']['synthetic-model']['apiModelId'],'synthetic-upstream')
+  t=(R/'PersonalTranslation/Tests/ManualAITranslationTests/ProviderImportTests.swift').read_text()
+  self.assertIn('testKelivoSavedEndpointsAndModelRoutingContracts',t)
+  self.assertIn('p.skipped[.modelRouting], 4',t)
 if __name__=='__main__': unittest.main()

@@ -11,6 +11,7 @@ public enum ImportSkip: String, CaseIterable {
     case customRouting = "自定义头、请求体、代理或多密钥配置暂不支持"
     case invalidEndpoint = "地址、凭据或字段结构不受支持"
     case disabled = "供应商已停用"
+    case modelRouting = "模型别名、协议或自定义请求覆盖暂不支持"
 }
 public struct ImportedProvider: Codable, Identifiable, Equatable {
     public let id: String
@@ -97,13 +98,14 @@ enum ProviderImport {
         let oauth = raw["oauthProvider"] as? String ?? ""
         if !oauth.isEmpty && oauth != "chatgpt" { try reject(.unknownOAuth) }
         if type != "openai" { try reject(.nativeProtocol) }
-        func nonempty(_ key: String) -> Bool {
-            guard let v = raw[key], !(v is NSNull) else { return false }
+        func nonemptyValue(_ value: Any?) -> Bool {
+            guard let v = value, !(v is NSNull) else { return false }
             if let s = v as? String { return !s.isEmpty }
             if let a = v as? [Any] { return !a.isEmpty }
             if let d = v as? [String: Any] { return !d.isEmpty }
             return true
         }
+        func nonempty(_ key: String) -> Bool { nonemptyValue(raw[key]) }
         if raw["proxyEnabled"] as? Bool == true || raw["multiKeyEnabled"] as? Bool == true ||
             raw["vertexAI"] as? Bool == true || nonempty("customHeaders") || nonempty("customBody") ||
             nonempty("apiKeys") || nonempty("serviceAccountJson") { try reject(.customRouting) }
@@ -114,6 +116,21 @@ enum ProviderImport {
         let disabledSet = Set(disabled)
         var seen = Set<String>()
         let models = inputModels.filter { !disabledSet.contains($0) && seen.insert($0).inserted }
+        // Kelivo f622e5f: modelOverrides.apiModelId and headers/body affect the wire request,
+        // not just presentation. Never silently send a logical alias or discard required headers.
+        if let value = raw["modelOverrides"], !(value is NSNull) {
+            guard let overrides = value as? [String: Any], overrides.count <= 1024 else { try reject(.invalidEndpoint) }
+            for id in models {
+                guard let value = overrides[id], !(value is NSNull) else { continue }
+                guard let modelOverride = value as? [String: Any] else { try reject(.invalidEndpoint) }
+                if let alias = modelOverride["apiModelId"], !(alias is NSNull) {
+                    guard let alias = alias as? String else { try reject(.invalidEndpoint) }
+                    if !alias.isEmpty && alias != id { try reject(.modelRouting) }
+                }
+                if nonemptyValue(modelOverride["headers"]) || nonemptyValue(modelOverride["body"]) ||
+                    nonemptyValue(modelOverride["oauthProtocol"]) { try reject(.modelRouting) }
+            }
+        }
         // Imported labels/model presentation overrides may contain identity-like text: use a generated local label.
         if oauth == "chatgpt" {
             guard base == codexBase || base == codexBase+"/",
@@ -135,11 +152,13 @@ enum ProviderImport {
         // Kelivo's useResponseApi chooses Responses independently of the stored chatPath.
         let path = responseAPI ? "/responses" : chatPath
         guard responseAPI || path == "/chat/completions" else { try reject(.customRouting) }
+        // Kelivo core/utils/provider_url.dart concatenates the SAVED base and path.
+        // Its editor-only /v1 normalization must not be reapplied as an import migration.
+        let savedBase = base.hasSuffix("/") ? String(base.dropLast()) : base
         let config: ProviderConfiguration
-        do { config = try ProviderConfiguration(endpoint: base, model: "import-validation", targetLanguage: "简体中文", isBaseURL: true) }
+        do { config = try ProviderConfiguration(endpoint: savedBase + path, model: "import-validation", targetLanguage: "简体中文") }
         catch { try reject(.invalidEndpoint) }
-        var endpoint = config.endpoint
-        if responseAPI { endpoint.deleteLastPathComponent(); endpoint.deleteLastPathComponent(); endpoint.appendPathComponent("responses") }
+        let endpoint = config.endpoint
         // Never send generic keys to the ChatGPT/Codex host.
         guard endpoint.host?.lowercased() != "chatgpt.com", endpoint.host?.lowercased() != "auth.openai.com" else { try reject(.invalidEndpoint) }
         return pending(name: "供应商 \(ordinal) · OpenAI兼容", endpoint: endpoint.absoluteString,

@@ -165,15 +165,20 @@ private struct SafeDiagnosticDocument: FileDocument {
     }
 }
 
-private struct ChatGPTDiagnosticsView: View {
+// Shared by both translation packages; keep one sanitized snapshot/Files export implementation.
+public struct ChatGPTDiagnosticsView: View {
     let diagnostics: SIWCDiagnostics
     var additionalReport = ""
+    public init(diagnostics: SIWCDiagnostics, additionalReport: String = "") {
+        self.diagnostics = diagnostics
+        self.additionalReport = additionalReport
+    }
     private func snapshot() -> String { diagnostics.snapshot() + (additionalReport.isEmpty ? "" : "\n\n" + additionalReport) }
     @State private var text = ""
     @State private var exporting = false
     @State private var document = SafeDiagnosticDocument(text: "")
     @State private var notice = ""
-    var body: some View {
+    public var body: some View {
         VStack(alignment: .leading) {
             Text("自动记录本 App 受控模块：最近 160 条事件及 24 条错误摘要，重启即清除。不保证捕获崩溃，不收集原始日志。不自动上传；导出时在“文件”中选择位置。")
             HStack {
