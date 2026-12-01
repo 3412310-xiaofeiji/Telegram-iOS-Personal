@@ -1,19 +1,35 @@
 import Foundation
 
+// Shared for both independent providers and all platforms, without reading credentials.
+public enum ChatGPTServices {
+    public static let authorization = ChatGPTAuthorization()
+}
+
+
 // Deliberately no String payload API: URLs, bodies, headers, identity and NSError descriptions
 // must never enter this memory-only ring buffer. Export is an explicit settings-page action.
+public enum SIWCWalletFailure: String { case unavailable, network, timeout, invalidData = "invalid_data", engine, http }
+
+public enum SIWCAPITranslationFailure: String {
+    case cancelled, blocked, consent, missingKey = "missing_key", unauthorized, rateLimited = "rate_limited", tooLarge = "too_large", schema, networkOrConfiguration = "network_or_configuration"
+}
+
+public enum SIWCDeletionEntrySource: Int { case messageDeleteMenu = 1 }
+
 public enum SIWCDiagnosticEvent: String {
+    case walletBalanceUnknown, walletBalanceLoading, walletBalanceAvailable, walletBalanceStale
     case accountDisconnected, accountIdentityOnly, accountPlanPermission, accountReadFailed
     case authorizationStart, authorizationReady, authorizationBrowserPresented
     case authorizationCallbackReceived, authorizationCallbackValidated, authorizationSucceeded, authorizationFailed
     case authorizationCancelledUser, authorizationCancelledBackground, authorizationCancelledTask, authorizationCancelledView
     case groupEntryMenu, groupEntry, groupCapability, groupScanPage, groupPreview, groupConfirmationPrompt
     case groupConfirmation, groupConfirmationCancelled, groupRevalidate, groupSubmit, groupAcknowledged
-    case groupScan, groupReady, groupBatch, groupWaiting, groupFinished, groupCancelled
+    case groupScan, groupReady, groupBatch, groupWaiting, groupResumed, groupFinished, groupCancelled
     case groupFailurePermission, groupFailureAccess, groupFailureRateLimit, groupFailureNetwork, groupFailureSafety
     case credentialValid, credentialNearExpiry, credentialExpired, refreshPolicyBlocked, refreshStart, permissionGranted
     case tokenHTTP, refreshHTTP, modelsStart, modelsHTTP, modelsParsed, modelsFailed
     case translationStart, translationSucceeded, translationFailed
+    case apiTranslationStart, apiTranslationHTTP, apiTranslationSucceeded, apiTranslationFailed
     case modelsUnsupportedSchema, responsesHTTP, permissionMissing
     case modelsCancelledBackground, modelsCancelledView, translationCancelledBackground
 }
@@ -22,6 +38,14 @@ public final class SIWCDiagnostics {
     private let lock = NSLock()
     private var rows: [String] = []
     private var sequence = 0
+    private var errorRows: [String] = []
+    private let run = UUID().uuidString
+    private func buildValue(_ key: String) -> String {
+        guard let value = Bundle.main.object(forInfoDictionaryKey: key) as? String,
+              !value.isEmpty, value.utf8.count <= 40,
+              value.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 || $0 == 45 }) else { return "unknown" }
+        return value
+    }
     static let capacity = 160
     public init() {}
 
@@ -29,7 +53,9 @@ public final class SIWCDiagnostics {
                        http: Int? = nil, received: Int? = nil, accepted: Int? = nil,
                        processed: Int? = nil, total: Int? = nil, skipped: Int? = nil, pending: Int? = nil, batches: Int? = nil,
                        metadata: SIWCResponseMetadata? = nil, pages: Int? = nil, chatType: Int? = nil, deleteMode: Int? = nil,
-                       excluded: Int? = nil) {
+                       excluded: Int? = nil, examined: Int? = nil,
+                       excludedAuthor: Int? = nil, excludedIncoming: Int? = nil, excludedSpecial: Int? = nil,
+                       entrySource: SIWCDeletionEntrySource? = nil, apiFailure: SIWCAPITranslationFailure? = nil, walletFailure: SIWCWalletFailure? = nil) {
         // No arbitrary error string, domain, userInfo or server message is ever formatted.
         let time = ISO8601DateFormatter().string(from: Date())
         var fields = [time, event.rawValue]
@@ -60,16 +86,32 @@ public final class SIWCDiagnostics {
         if let chatType = chatType, (0...3).contains(chatType) { fields.append("chat_type=\(chatType)") }
         if let deleteMode = deleteMode, (0...1).contains(deleteMode) { fields.append("delete_mode=\(deleteMode)") }
         if let excluded = excluded, (0...1_000_000).contains(excluded) { fields.append("excluded=\(excluded)") }
+        for (key, value) in [("examined", examined), ("excluded_author", excludedAuthor), ("excluded_incoming", excludedIncoming), ("excluded_special", excludedSpecial)] {
+            if let value, (0...1_000_000).contains(value) { fields.append("\(key)=\(value)") }
+        }
+        if let entrySource { fields.append("entry_source=\(entrySource.rawValue)") }
         lock.lock(); defer { lock.unlock() }
         sequence += 1
-        rows.append("\(sequence) " + fields.joined(separator: " "))
+        if let apiFailure { fields.append("api_error=\(apiFailure.rawValue)") }
+        if let walletFailure { fields.append("wallet_error=\(walletFailure.rawValue)") }
+        let important = error != nil || apiFailure != nil || walletFailure != nil || event.rawValue.hasPrefix("groupFailure")
+        fields.append("level=\(important ? "error" : (event == .groupWaiting ? "warning" : "info"))")
+        let row = "\(sequence) " + fields.joined(separator: " ")
+        rows.append(row)
+        if important {
+            errorRows.append(row)
+            if errorRows.count > 24 { errorRows.removeFirst(errorRows.count - 24) }
+        }
         if rows.count > Self.capacity { rows.removeFirst(rows.count - Self.capacity) }
     }
     public func snapshot() -> String {
         lock.lock(); defer { lock.unlock() }
         return """
         ChatGPT translation / own-group-deletion safe diagnostics v2
-        Local memory only; last 160 events; cleared on app restart or manual clear.
+        Local memory only; last 160 events plus 24 retained error summaries; cleared on app restart or manual clear.
+        version=\(buildValue("CFBundleShortVersionString")) build=\(buildValue("CFBundleVersion")) run=\(run)
+        Controlled app modules only; no raw Telegram/system logs. Crashes are NOT guaranteed captured.
+        No automatic upload or cross-restart persistence. Export uses a user-selected Files destination.
         Earlier events overwritten: \(max(0, sequence - rows.count)).
         No OAuth code/token/cookie/API key, callback URL, identity, body or chat text.
         Endpoints: official OAuth; models=/v1/models; responses=/v1/responses.
@@ -82,14 +124,16 @@ public final class SIWCDiagnostics {
         modelsUnsupportedSchema: catalog is not the supported plan-model schema; fail closed.
         Chat types: 0=unsupported, 1=supergroup, 2=basic group, 3=ordinary private cloud chat.
         Delete modes: 0=only current account, 1=everyone/both; supergroups accept only mode 1.
-        excluded=scan records not selected; skipped=deletion-time revalidation skips; pages=completed history pages.
+        excluded=scan records not selected; skipped=deletion-time revalidation skips; pages=completed author-filtered search pages (server search, not all history).
         Group counts: processed=acknowledged IDs (scan/metadata: examined), total=candidates, skipped=revalidation skips.
         batches=acknowledged delete RPC batches, NOT exact deleted-message count.
+        Exclusion priority: author (missing/conflicting/non-user), incoming (own but not out), special (nonordinary).
+        entry_source=1: native message delete menu. groupResumed=successful read after server wait.
         groupWaiting pending=server wait seconds; groupCancelled/groupFailure pending=possibly-in-flight IDs.
         ---
-        """ + "\n" + (rows.isEmpty ? "No events in this app session." : rows.joined(separator: "\n"))
+        """ + "\n" + (rows.isEmpty ? "No events in this app session." : rows.joined(separator: "\n")) + "\nRetained error summaries (up to 24, may duplicate recent events):\n" + errorRows.joined(separator: "\n")
     }
-    public func clear() { lock.lock(); defer { lock.unlock() }; rows.removeAll(); sequence = 0 }
+    public func clear() { lock.lock(); defer { lock.unlock() }; rows.removeAll(); errorRows.removeAll(); sequence = 0 }
 
     static func safeError(_ error: Error) -> String {
         if error is SIWCResponseLimitError { return "response_too_large" }

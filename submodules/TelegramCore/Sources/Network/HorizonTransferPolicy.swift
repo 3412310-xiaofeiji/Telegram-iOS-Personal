@@ -63,6 +63,12 @@ public enum HorizonTransferPolicy {
         // Missing fields mean first install/upgrade, not a saved off preference.
         let tier = (stored?["download"] as? Int).flatMap(HorizonDownloadTier.init(rawValue:)) ?? .maximum
         let upload = stored?["uploadBoost"] as? Bool ?? true
+        // One-time legacy medium -> enabled/maximum migration. Explicit off survives.
+        // Persist under the existing key, so subsequent reads never reset a user choice.
+        if tier == .medium {
+            defaults.set(["download": HorizonDownloadTier.maximum.rawValue, "uploadBoost": upload] as [String: Any], forKey: self.key)
+            return HorizonTransferSnapshot(download: .maximum, uploadBoost: upload)
+        }
         return HorizonTransferSnapshot(download: tier, uploadBoost: upload)
     }
 

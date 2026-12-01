@@ -526,7 +526,7 @@ final class LocalizationListControllerNode: ViewControllerTracingNode {
             if !localizationListState.availableOfficialLocalizations.isEmpty {
                 strongSelf.currentListState = localizationListState
                 
-                if translateButtonAvailable || chatTranslationAvailable {
+                if NativeTelegramTranslationPolicy.isEnabled && (translateButtonAvailable || chatTranslationAvailable) {
                     entries.append(.translateTitle(text: presentationData.strings.Localization_TranslateMessages.uppercased()))
                     
                     if translateButtonAvailable {

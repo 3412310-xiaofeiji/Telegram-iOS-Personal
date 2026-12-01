@@ -10,36 +10,33 @@ SCREEN = 'submodules/TelegramUI/Sources/GroupOwnMessageDeletionScreen.swift'
 
 def verify(screen):
     imports = set(re.findall(r'^import (\w+)$', screen, re.M))
-    assert {'TelegramCore', 'PresentationDataUtils', 'LocalizedPeerData'} <= imports, 'UI must import the defining modules, not rely on transitive imports'
-    assert 'init(context: AccountContext, peerId: EnginePeer.Id)' in screen
-    assert 'super.init(navigationBarPresentationData: nil)' in screen
-    assert 'GroupOwnMessageDeletionScreen(context: context, peerId: peerId)' in screen
-    assert 'PresentationDataUtils.textAlertController(context: context,' in screen, 'Select actual AccountContext overload explicitly'
-    assert 'own.compactDisplayTitle, target.compactDisplayTitle' in screen
-    assert 'actualEnginePeer.compactDisplayTitle' not in screen, 'compactDisplayTitle extends EnginePeer, not Postbox.Peer'
+    assert {'TelegramCore', 'PresentationDataUtils', 'TelegramPresentationData'} <= imports
+    assert 'final class GroupOwnMessageDeletionFlow' in screen
+    assert 'UIAlertController(' in screen and 'ActionSheetController(' in screen
+    assert 'PresentationDataUtils.textAlertController(context: self.context,' in screen
+    assert 'private weak var owner: ChatControllerImpl?' in screen
+    assert 'session.confirm(mode: mode)' in screen
+    assert 'class GroupOwnMessageDeletionScreen:' not in screen
+    assert 'presentOwnMessageTools' not in screen
 
 screen = (ROOT / SCREEN).read_text()
 verify(screen)
-# Mutation regression: either missing import must be rejected before a full build.
-for name in ('TelegramCore', 'PresentationDataUtils', 'LocalizedPeerData'):
-    try:
-        verify(screen.replace('import ' + name + '\n', ''))
-    except AssertionError:
-        pass
-    else:
-        raise AssertionError('Guard accepted missing module ' + name)
-
+for name in ('TelegramCore', 'PresentationDataUtils', 'TelegramPresentationData'):
+    try: verify(screen.replace('import ' + name + '\n', ''))
+    except AssertionError: pass
+    else: raise AssertionError('Guard accepted missing module ' + name)
 alert = (ROOT / 'submodules/PresentationDataUtils/Sources/AlertTheme.swift').read_text()
 assert re.search(r'public func textAlertController\(\s*context: AccountContext,', alert)
-titles = (ROOT / 'submodules/LocalizedPeerData/Sources/PeerTitle.swift').read_text()
-assert re.search(r'public extension EnginePeer\s*\{\s*var compactDisplayTitle: String', titles)
-engine_peer = (ROOT / 'submodules/TelegramCore/Sources/TelegramEngine/Peers/Peer.swift').read_text()
-assert 'public enum EnginePeer' in engine_peer and 'public typealias Id = PeerId' in engine_peer
+sheet = (ROOT / 'submodules/Display/Source/ActionSheetController.swift').read_text()
+assert 'public var dismissed: ((Bool) -> Void)?' in sheet
+assert 'sheet.dismissed = { [weak self] _ in' in screen
+assert 'sheet?.dismissed = { [weak self] _ in Queue.mainQueue().async' in screen
 assert 'import Postbox' not in screen and '.postbox' not in screen
 build = (ROOT / 'submodules/TelegramUI/BUILD').read_text()
-for module in ('TelegramCore', 'PresentationDataUtils', 'LocalizedPeerData'):
+for module in ('TelegramCore', 'PresentationDataUtils', 'TelegramPresentationData'):
     assert f'//submodules/{module}:{module}' in build
-print('PASS: production group UI defining-module imports, constructor, actual alert/EnginePeer signatures; missing-import mutations rejected')
+print('PASS: native progress/sheet, defining-module imports, actual dismissal/alert API; missing-import mutations rejected')
+
 
 # Network API ownership and retry semantics must be checked against the actual source.
 NETWORK = ROOT / 'submodules/TelegramCore/Sources/Network/Network.swift'
@@ -111,10 +108,13 @@ print("PASS: actual Network error policy stops destructive flood/server errors; 
 sources = [SCREEN,
     'submodules/TelegramCore/Sources/TelegramEngine/Messages/GroupOwnMessageDeletion.swift',
     'submodules/TelegramCore/Sources/TelegramEngine/Messages/GroupOwnMessageDeletionPolicy.swift',
-    'submodules/TelegramCore/Tests/GroupOwnMessageDeletionPolicyTests.swift']
+    'submodules/TelegramCore/Tests/GroupOwnMessageDeletionPolicyTests.swift',
+    'submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift',
+    'submodules/TelegramUI/Sources/ChatController.swift',
+    'submodules/SettingsUI/Sources/XiaofeijiSettingsController.swift']
 if platform.system() == 'Darwin':
     for source in sources:
         subprocess.run(['xcrun', 'swiftc', '-frontend', '-parse', str(ROOT / source)], check=True)
-    print('PASS: Swift compiler parsed four actual production/integration-test files (syntax only); Bazel TelegramUI compile gate still required')
+    print('PASS: Swift compiler parsed actual production/integration-test files (syntax only); Bazel TelegramUI compile gate still required')
 else:
     print('NOT RUN: Apple Swift parse on non-Darwin; no local UI typecheck claimed')

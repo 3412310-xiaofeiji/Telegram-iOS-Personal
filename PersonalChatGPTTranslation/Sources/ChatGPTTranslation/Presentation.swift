@@ -3,11 +3,6 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// Keep this service alive for the app lifetime. All settings/screens share its refresh single-flight.
-public enum ChatGPTServices {
-    public static let authorization = ChatGPTAuthorization()
-}
-
 private struct NativeSignInSheet: UIViewControllerRepresentable {
     let authorization: ChatGPTAuthorization
     let finished: (Result<AccountSummary, Error>) -> Void
@@ -82,7 +77,7 @@ public struct ChatGPTTranslationSettingsView: View {
         Form {
             Section(header: Text("ChatGPT 官方授权")) {
                 Text(account == nil ? "尚未连接 ChatGPT" : "ChatGPT 帐号已验证（设备本地保存）")
-                Button("Continue with ChatGPT") { enabled = false; model = ""; models = []; showSignIn = true }.disabled(busy || showSignIn)
+                Button("使用 ChatGPT 继续") { enabled = false; model = ""; models = []; showSignIn = true }.disabled(busy || showSignIn)
                 Text("实验性官方 OAuth，供用户主动测试；尚未完成真机登录验证。将在系统 Safari 页面登录并授权，不填写 API Key，不读取网站 Cookie；保持 App 前台，退后台即取消。ChatGPT Plus 不保证具有此接口资格。")
                 if let account = account, !account.hasPlanPermission {
                     Text("身份已验证，但授权没有 ChatGPT 计划使用权限。订阅身份不等于拥有此接口资格。")
@@ -172,25 +167,27 @@ private struct SafeDiagnosticDocument: FileDocument {
 
 private struct ChatGPTDiagnosticsView: View {
     let diagnostics: SIWCDiagnostics
+    var additionalReport = ""
+    private func snapshot() -> String { diagnostics.snapshot() + (additionalReport.isEmpty ? "" : "\n\n" + additionalReport) }
     @State private var text = ""
     @State private var exporting = false
     @State private var document = SafeDiagnosticDocument(text: "")
     @State private var notice = ""
     var body: some View {
         VStack(alignment: .leading) {
-            Text("仅本机最近 160 条安全事件；不自动上传。导出文件由您选择保存位置。")
+            Text("自动记录本 App 受控模块：最近 160 条事件及 24 条错误摘要，重启即清除。不保证捕获崩溃，不收集原始日志。不自动上传；导出时在“文件”中选择位置。")
             HStack {
-                Button("刷新") { text = diagnostics.snapshot() }
-                Button("复制") { text = diagnostics.snapshot(); UIPasteboard.general.string = text; notice = "已复制安全诊断（剪贴板可能被其他 App 读取）。" }
-                Button("导出 .txt…") { text = diagnostics.snapshot(); document = SafeDiagnosticDocument(text: text); exporting = true }
-                Button("清空", role: .destructive) { diagnostics.clear(); text = diagnostics.snapshot(); notice = "已清空本机内存诊断；已复制或导出的副本需自行删除。" }
+                Button("刷新") { text = snapshot() }
+                Button("复制") { text = snapshot(); UIPasteboard.general.string = text; notice = "已复制安全诊断（剪贴板可能被其他 App 读取）。" }
+                Button("导出到文件") { text = snapshot(); document = SafeDiagnosticDocument(text: text); exporting = true }
+                Button("清空", role: .destructive) { diagnostics.clear(); text = snapshot(); notice = "已清空本机内存诊断；已复制或导出的副本需自行删除。" }
             }
             if !notice.isEmpty { Text(notice) }
             ScrollView { Text(text).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
         }
         .padding()
         .navigationTitle("翻译与本人消息批删诊断")
-        .onAppear { text = diagnostics.snapshot() }
+        .onAppear { text = snapshot() }
         .fileExporter(isPresented: $exporting, document: document, contentType: .plainText,
                       defaultFilename: "current-chat-safe-diagnostics") { result in
             switch result {
@@ -202,10 +199,11 @@ private struct ChatGPTDiagnosticsView: View {
 }
 
 private struct ChatGPTDiagnosticsRoot: View {
+    var additionalReport = ""
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationView {
-            ChatGPTDiagnosticsView(diagnostics: ChatGPTServices.authorization.diagnostics)
+            ChatGPTDiagnosticsView(diagnostics: ChatGPTServices.authorization.diagnostics, additionalReport: additionalReport)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
         }
     }
@@ -222,8 +220,8 @@ private struct ChatGPTSettingsRoot: View {
 }
 
 @MainActor public enum ChatGPTTranslationPresentation {
-    public static func diagnosticsController() -> UIViewController {
-        UIHostingController(rootView: ChatGPTDiagnosticsRoot())
+    public static func diagnosticsController(additionalReport: String = "") -> UIViewController {
+        UIHostingController(rootView: ChatGPTDiagnosticsRoot(additionalReport: additionalReport))
     }
     public static func settingsController() -> UIViewController {
         UIHostingController(rootView: ChatGPTSettingsRoot())

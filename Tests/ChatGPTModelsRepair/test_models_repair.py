@@ -14,10 +14,15 @@ class ModelsRepairGates(unittest.TestCase):
         self.assertIn('return old', policy)
         self.assertNotIn('grant_type', policy)
         self.assertIn('testOpaquePolicyDoesNotInvalidateUnexpiredTokenInsideRefreshWindow', (TEST / 'IntegrationSecurityTests.swift').read_text())
-    def test_cap_unchanged_and_no_schema_or_permission_fallback(self):
+    def test_catalog_cap_raised_only_for_official_catalog_without_schema_or_permission_fallback(self):
         source = (SRC / 'Translation.swift').read_text()
-        self.assertIn('url: Wire.models, maximumBytes: 262_144', source)
+        self.assertIn('url: Wire.models, maximumBytes: 2_097_152', source)
         self.assertIn('object["models"]', source)
+        receipt = (SRC / 'Primitives.swift').read_text()
+        self.assertIn('request.url?.host == Wire.models.host', receipt)
+        self.assertIn('request.url?.path == Wire.models.path ? 2_097_152 : 1_048_576', receipt)
+        self.assertIn('models.count <= 1024', source)
+        self.assertIn('url: Wire.responses, body: body, maximumBytes: 1_048_576', source)
         self.assertIn('model["visibility"] as? String == "list"', source)
         self.assertNotIn('object["data"]', source)
         self.assertIn('credential.summary.hasPlanPermission', (SRC / 'Authorization.swift').read_text())

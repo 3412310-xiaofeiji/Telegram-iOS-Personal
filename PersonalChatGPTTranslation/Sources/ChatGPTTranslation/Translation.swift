@@ -81,7 +81,7 @@ public actor ChatGPTTranslator {
         catch { authorization.diagnostics.record(.modelsFailed, error: error); throw error }
     }
     private func loadModels() async throws -> [ChatGPTModel] {
-        let data = try await authorization.sendAuthorized(url: Wire.models, maximumBytes: 262_144)
+        let data = try await authorization.sendAuthorized(url: Wire.models, maximumBytes: 2_097_152)
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let models = object["models"] as? [[String: Any]], models.count <= 1024 else {
             authorization.diagnostics.record(.modelsUnsupportedSchema, error: SIWCError.protocolViolation)

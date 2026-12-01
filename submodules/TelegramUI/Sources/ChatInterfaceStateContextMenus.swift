@@ -1516,7 +1516,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 if let peerId = chatPresentationInterfaceState.chatLocation.peerId, peerId.namespace == Namespaces.Peer.SecretChat {
                     canTranslate = false
                 }
-                if canTranslate {
+                if NativeTelegramTranslationPolicy.isEnabled && canTranslate {
                     actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuTranslate, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
                     }, action: { _, f in
@@ -2170,6 +2170,23 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     }
                 })))
             }
+        }
+
+        if !isReplyThreadHead, !message.flags.isSending, !isExpired, !isUnremovableAction, !hasEphemeralMessages,
+           message.id.namespace == Namespaces.Message.Cloud,
+           message.author?.id == context.account.peerId,
+           !message.flags.contains(.Incoming),
+           !message.media.contains(where: { $0 is TelegramMediaAction }),
+           let peerId = chatPresentationInterfaceState.chatLocation.peerId, message.id.peerId == peerId,
+           let chatController = interfaceInteraction.chatController() as? ChatControllerImpl,
+           chatController.supportsOwnMessageBulkDeletion(peerId: peerId) {
+            actions.append(.action(ContextMenuActionItem(text: "批量删除本聊天中我发的消息…", textColor: .destructive, icon: { theme in
+                generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.actionSheet.destructiveActionTextColor)
+            }, action: { [weak chatController] controller, _ in
+                controller?.dismiss(completion: { [weak chatController] in
+                    chatController?.openOwnMessageBulkDeletion(peerId: peerId, source: .messageDeleteMenu)
+                })
+            })))
         }
 
         if hasEphemeralMessages {

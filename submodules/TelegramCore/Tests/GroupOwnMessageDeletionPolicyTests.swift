@@ -192,4 +192,26 @@ final class GroupOwnMessageDeletionPolicyTests: XCTestCase {
         XCTAssertEqual(selected, 33333)
         XCTAssertTrue(p.complete)
     }
+    func testFiniteExclusionCountsExplainLowCandidateCountAndStayOnCancel() throws {
+        var p = Policy(account: 10, peer: 20)
+        XCTAssertEqual(try p.consume([r(9), r(8, author: 99), r(7, author: nil), r(6, out: false), r(5, regular: false)]), [9])
+        XCTAssertEqual(p.examined, 5); XCTAssertEqual(p.excludedAuthor, 2)
+        XCTAssertEqual(p.excludedIncoming, 1); XCTAssertEqual(p.excludedSpecial, 1)
+        XCTAssertFalse(p.complete)
+        // Session cancellation stops requests, never resets the policy statistics.
+        XCTAssertEqual(p.examined - p.excludedAuthor - p.excludedIncoming - p.excludedSpecial, 1)
+    }
+    func testServerFilteredSearchStillRejectsInjectedAuthorsAndPeerAndRequiresEmptyPage() throws {
+        for channel in [true, false] {
+            var p = Policy(account: 10, peer: 20, channelPeer: channel)
+            let own = Policy.Record(id: 900, peer: 20, author: 10, channelPeer: channel)
+            let injected = Policy.Record(id: 800, peer: 20, author: 99, channelPeer: channel)
+            XCTAssertEqual(try p.consume([own, injected]), [900])
+            XCTAssertEqual(p.offset, 800); XCTAssertFalse(p.complete)
+            XCTAssertThrowsError(try p.consume([Policy.Record(id: 700, peer: 21, author: 10, channelPeer: channel)]))
+            XCTAssertFalse(p.complete)
+            _ = try p.consume([]); XCTAssertTrue(p.complete)
+        }
+    }
+
 }

@@ -1,5 +1,7 @@
 import Foundation
 import Security
+import CryptoKit
+import ChatGPTTranslation
 
 public enum TranslationFailure: Error, Equatable {
     case blocked, consentRequired, emptyText, textTooLong, invalidConfiguration
@@ -27,14 +29,21 @@ public struct ProviderConfiguration {
     public let endpoint: URL
     public let model: String
     public let targetLanguage: String
-    public init(endpoint: String, model: String, targetLanguage: String) throws {
+    public init(endpoint: String, model: String, targetLanguage: String, isBaseURL: Bool = false) throws {
         guard let url = URL(string: endpoint), let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme == "https", let host = parts.host, !host.isEmpty,
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
               !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, model.count <= 128,
               !targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, targetLanguage.count <= 80
         else { throw TranslationFailure.invalidConfiguration }
-        self.endpoint = url; self.model = model; self.targetLanguage = targetLanguage
+        guard endpoint.utf8.count <= 2048, !endpoint.unicodeScalars.contains(where: { $0.value <= 32 || $0.value == 127 }),
+              model.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value != 127 }) else { throw TranslationFailure.invalidConfiguration }
+        if isBaseURL {
+            var base = url
+            if base.path.isEmpty || base.path == "/" { base.appendPathComponent("v1") }
+            self.endpoint = base.appendingPathComponent("chat/completions")
+        } else { self.endpoint = url }
+        self.model = model; self.targetLanguage = targetLanguage
     }
 }
 
@@ -79,6 +88,31 @@ public struct TranslationProvider {
     public init(transport: TranslationTransport = EphemeralTranslationTransport()) { self.transport = transport }
     public func translate(_ selection: TranslationSelection, configuration: ProviderConfiguration,
                           apiKey: String, confirmed: Bool) async throws -> String {
+        let log = ChatGPTServices.authorization.diagnostics
+        log.record(.apiTranslationStart)
+        do {
+            let result = try await performTranslation(selection, configuration: configuration, apiKey: apiKey, confirmed: confirmed)
+            log.record(.apiTranslationSucceeded)
+            return result
+        } catch {
+            let failure: SIWCAPITranslationFailure
+            switch error {
+            case is CancellationError: failure = .cancelled
+            case TranslationFailure.blocked: failure = .blocked
+            case TranslationFailure.consentRequired: failure = .consent
+            case TranslationFailure.missingKey: failure = .missingKey
+            case TranslationFailure.unauthorized: failure = .unauthorized
+            case TranslationFailure.rateLimited: failure = .rateLimited
+            case TranslationFailure.responseTooLarge: failure = .tooLarge
+            case TranslationFailure.invalidResponse: failure = .schema
+            default: failure = .networkOrConfiguration
+            }
+            log.record(.apiTranslationFailed, apiFailure: failure)
+            throw error
+        }
+    }
+    private func performTranslation(_ selection: TranslationSelection, configuration: ProviderConfiguration,
+                                    apiKey: String, confirmed: Bool) async throws -> String {
         try selection.validate()
         guard confirmed else { throw TranslationFailure.consentRequired }
         guard !apiKey.isEmpty, apiKey.utf8.count <= 4096,
@@ -97,6 +131,7 @@ public struct TranslationProvider {
         ])
         do {
             let (data, status) = try await transport.send(request, maximumBytes: 262_144)
+            ChatGPTServices.authorization.diagnostics.record(.apiTranslationHTTP, http: status)
             try Task.checkCancellation()
             guard data.count <= 262_144 else { throw TranslationFailure.responseTooLarge }
             if status == 401 || status == 403 { throw TranslationFailure.unauthorized }
@@ -115,10 +150,17 @@ public struct TranslationProvider {
 
 public final class TranslationKeychain {
     private let service: String
-    public init(service: String = "org.personal.manual-ai-translation") { self.service = service }
+    private let account: String
+    public init(service: String = "org.personal.manual-ai-translation", endpoint: URL? = nil) {
+        self.service = service
+        self.account = endpoint.map(Self.boundAccount) ?? "provider-api-key"
+    }
+    static func boundAccount(_ endpoint: URL) -> String {
+        "provider-api-key.v2." + SHA256.hash(data: Data(endpoint.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-         kSecAttrAccount as String: "provider-api-key", kSecAttrSynchronizable as String: false]
+         kSecAttrAccount as String: account, kSecAttrSynchronizable as String: false]
     }
     public func read() throws -> String? {
         var q = query; q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne

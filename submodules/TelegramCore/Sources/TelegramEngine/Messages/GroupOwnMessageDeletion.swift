@@ -7,7 +7,7 @@ internal import TelegramApi
 
 public enum OwnMessageDeletionChatKind: Int { case unsupported = 0, supergroup = 1, basicGroup = 2, privateChat = 3 }
 public enum OwnMessageDeletionMode: Int { case onlyMe = 0, everyone = 1 }
-public enum OwnMessageDeletionDiagnosticEvent { case capability, scanPage, preview, confirmation, revalidate, submit, acknowledged }
+public enum OwnMessageDeletionDiagnosticEvent { case capability, scanPage, preview, confirmation, revalidate, submit, acknowledged, resumed }
 
 public enum GroupOwnMessageDeletionFailureCode {
     case none, safetyValidation, rateLimit, permission, access, network
@@ -37,6 +37,13 @@ public final class GroupOwnMessageDeletionSession {
     public var diagnosticExamined: Int { policy.examined }
     public var diagnosticSelected: Int { selected }
     public var diagnosticSkipped: Int { skipped }
+    public var diagnosticExcludedAuthor: Int { policy.excludedAuthor }
+    public var diagnosticExcludedIncoming: Int { policy.excludedIncoming }
+    public var diagnosticExcludedSpecial: Int { policy.excludedSpecial }
+    private var waitTimer: Foundation.Timer?
+    private func endWait() {
+        if waitTimer != nil { waitTimer?.invalidate(); waitTimer = nil; diagnosticEvent?(.resumed) }
+    }
     public let accountPeerId: PeerId
     public let peerId: PeerId
     private let account: Account
@@ -64,6 +71,7 @@ public final class GroupOwnMessageDeletionSession {
     }
     deinit { rpc.dispose(); cleanup() }
     private func cleanup() {
+        waitTimer?.invalidate(); waitTimer = nil
         try? writer?.close(); writer = nil; try? reader?.close(); reader = nil
         if let url = ledgerURL { try? FileManager.default.removeItem(at: url) }
         ledgerURL = nil
@@ -94,7 +102,16 @@ public final class GroupOwnMessageDeletionSession {
     private func flood(_ text: String) {
         Queue.mainQueue().async { [weak self] in
             guard let self, self.phase == 1 || self.phase == 3 else { return }
-            if let seconds = GroupOwnMessageDeletionPolicy.floodSeconds(text) { self.promise.set(.waiting(seconds: seconds)) }
+            if let seconds = GroupOwnMessageDeletionPolicy.floodSeconds(text) {
+                self.waitTimer?.invalidate()
+                let deadline = Date().addingTimeInterval(TimeInterval(seconds))
+                self.promise.set(.waiting(seconds: seconds))
+                self.waitTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                    guard let self, self.phase == 1 || self.phase == 3 else { return }
+                    // Zero means the wait elapsed, NOT that a request succeeded.
+                    self.promise.set(.waiting(seconds: max(0, Int(ceil(deadline.timeIntervalSinceNow)))))
+                }
+            }
         }
     }
     public func cancel() {
@@ -159,6 +176,7 @@ public final class GroupOwnMessageDeletionSession {
             rpc.set((account.network.request(Api.functions.messages.getChats(id: [peerId.id._internalGetInt64Value()]), onFloodWaitError: { [weak self] in self?.flood($0) })
             |> deliverOnMainQueue).start(next: { [weak self] result in
                 guard let self, self.phase == expectedPhase else { return }
+                self.endWait()
                 let chats: [Api.Chat]
                 switch result { case let .chats(data): chats = data.chats; case let .chatsSlice(data): chats = data.chats }
                 guard chats.count == 1, case let .chat(data) = chats[0],
@@ -174,6 +192,7 @@ public final class GroupOwnMessageDeletionSession {
             rpc.set((account.network.request(Api.functions.users.getUsers(id: [inputUser]), onFloodWaitError: { [weak self] in self?.flood($0) })
             |> deliverOnMainQueue).start(next: { [weak self] users in
                 guard let self, self.phase == expectedPhase else { return }
+                self.endWait()
                 guard users.count == 1, case let .user(data) = users[0],
                       data.id == self.peerId.id._internalGetInt64Value(),
                       data.flags & ((1 << 13) | (1 << 14)) == 0 else {
@@ -187,6 +206,7 @@ public final class GroupOwnMessageDeletionSession {
         rpc.set((account.network.request(Api.functions.channels.getChannels(id: [inputChannel]), onFloodWaitError: { [weak self] in self?.flood($0) })
         |> deliverOnMainQueue).start(next: { [weak self] result in
             guard let self, self.phase == expectedPhase else { return }
+                self.endWait()
             let chats: [Api.Chat]
             switch result {
             case let .chats(data): chats = data.chats
@@ -254,12 +274,13 @@ public final class GroupOwnMessageDeletionSession {
     }
     private func scanPage() {
         guard phase == 1, let inputPeer else { return }
-        guard policy.pages < policy.pageLimit else { fail("扫描达到安全页数上限，无法证明本聊天可访问历史完整；当前版本不允许继续确认，也不会只删除已扫描部分。"); return }
+        guard policy.pages < policy.pageLimit else { fail("搜索达到安全页数上限，无法证明本聊天本人消息搜索完整；当前版本不允许继续确认，也不会只删除已扫描部分。"); return }
         promise.set(.scanning(examined: policy.examined, selected: selected))
         guard phase == 1 else { return }
-        rpc.set((account.network.request(Api.functions.messages.getHistory(peer: inputPeer, offsetId: policy.offset, offsetDate: 0, addOffset: 0, limit: 100, maxId: 0, minId: 0, hash: 0), onFloodWaitError: { [weak self] in self?.flood($0) })
+        rpc.set((account.network.request(Api.functions.messages.search(flags: 1 << 0, peer: inputPeer, q: "", fromId: .inputPeerSelf, savedPeerId: nil, savedReaction: nil, topMsgId: nil, filter: .inputMessagesFilterEmpty, minDate: 0, maxDate: 0, offsetId: policy.offset, addOffset: 0, limit: 100, maxId: 0, minId: 0, hash: 0), onFloodWaitError: { [weak self] in self?.flood($0) })
         |> deliverOnMainQueue).start(next: { [weak self] result in
             guard let self, self.phase == 1 else { return }
+            self.endWait()
             do {
                 let ids = try self.policy.consume(self.records(self.unpack(result)))
                 var data = Data()
@@ -268,15 +289,20 @@ public final class GroupOwnMessageDeletionSession {
                 // FileHandle's throwing API prevents disk-full from silently truncating the plan.
                 try writer.write(contentsOf: data)
                 self.selected += ids.count
-                self.diagnosticEvent?(.scanPage)
+                // UI progresses every page; the 160-event log samples only 1/10 pages.
+                self.promise.set(.scanning(examined: self.policy.examined, selected: self.selected))
+                if self.policy.pages == 1 || self.policy.pages % 10 == 0 || self.policy.complete { self.diagnosticEvent?(.scanPage) }
                 if self.policy.complete {
                     try writer.synchronize(); try writer.close(); self.writer = nil
                     self.phase = 2
                     self.diagnosticEvent?(.preview)
                     self.promise.set(.ready(selected: self.selected, examined: self.policy.examined))
-                } else { Queue.mainQueue().async { [weak self] in self?.scanPage() } }
+                } else {
+                    // Bound request bursts even for large own-message catalogs.
+                    Queue.mainQueue().after(0.35) { [weak self] in self?.scanPage() }
+                }
             } catch { self.fail("扫描中出现占位消息(messageEmpty)、不完整分页、顺序异常或清单 IO 错误，无法证明历史扫描完整；未发送删除请求。") }
-        }, error: { [weak self] error in self?.wireFailure(error.errorDescription, context: "服务器扫描失败；未发送删除请求。") }))
+        }, error: { [weak self] error in self?.wireFailure(error.errorDescription, context: "服务器本人消息搜索失败；未发送删除请求，不回退全聊天遍历。") }))
     }
     /// Explicit irreversible confirmation; private/basic mode is chosen by the user, never inferred.
     public func confirm(mode: OwnMessageDeletionMode) {
@@ -329,6 +355,7 @@ public final class GroupOwnMessageDeletionSession {
         rpc.set((request
         |> deliverOnMainQueue).start(next: { [weak self] result in
             guard let self, self.phase == 3 else { return }
+            self.endWait()
             do {
                 let response = try self.unpack(result)
                 var seen = Set<Int32>()

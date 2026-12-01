@@ -157,7 +157,10 @@ public final class SIWCHTTP: SIWCTransport {
     }
     public func send(_ request: URLRequest, maximumBytes: Int,
                      observe: @escaping (SIWCResponseMetadata) -> Void) async throws -> (Data, Int) {
-        guard maximumBytes > 0, maximumBytes <= 1_048_576 else { throw SIWCError.network }
+        // Only the official model catalog needs the larger bounded receipt budget.
+        // Token, JWKS, revocation and inference callers retain their smaller caps.
+        let endpointCap = request.url?.scheme == Wire.models.scheme && request.url?.host == Wire.models.host && request.url?.path == Wire.models.path ? 2_097_152 : 1_048_576
+        guard maximumBytes > 0, maximumBytes <= endpointCap else { throw SIWCError.network }
         guard let url = request.url, url.scheme == "https", url.user == nil, url.password == nil,
               ["auth.openai.com", "api.openai.com"].contains(url.host ?? ""),
               url.port == nil || url.port == 443 else { throw SIWCError.network }

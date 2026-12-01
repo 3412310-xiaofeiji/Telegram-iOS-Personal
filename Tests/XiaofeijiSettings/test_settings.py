@@ -16,11 +16,14 @@ assert 'push(xiaofeijiSettingsController(context: self.context))' in actions
 assert 'ItemListController(context: context, state: signal)' in page
 assert 'ItemListCheckboxItem(' in page and 'ItemListSwitchItem(' in page
 assert 'HorizonTransferPolicy.set(' in page and 'HorizonTransferPolicy.snapshot()' in page
-assert 'horizonRestoreAppearance(accountManager:' in page
+for obsolete in ['恢复升级前外观', '请求通知权限与注册', '打开系统通知设置', '通知隐藏接收账户名称', '清理旧版空通知占位', '消息通知与声音', '下载：中档', '下载：最大']:
+    assert obsolete not in page
+for label in ['下载加速', '上传加速', '诊断日志']:
+    assert label in page
+assert 'value ? .maximum : .none' in page
 assert 'horizonDiagnosticReport()' in page
-assert 'DeviceAccess.authorizationStatus(' in page
-assert 'applicationBindings.registerForNotifications' in page
-assert '不代表远程推送已送达' in page
+assert 'diagnosticsController(additionalReport:' in page
+assert 'registerForNotifications' not in page  # native registration elsewhere is fingerprint-protected below
 assert '//PersonalTranslation:ManualAITranslation' in read('submodules/SettingsUI/BUILD')
 assert '//submodules/SettingsUI' not in read('submodules/TelegramCore/BUILD')
 assert 'horizonButton' not in read('submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift')

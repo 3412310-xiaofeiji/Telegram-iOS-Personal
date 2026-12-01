@@ -23,6 +23,10 @@ public enum TranslationError {
     case tryAlternative
 }
 
+public enum NativeTelegramTranslationPolicy {
+    public static var isEnabled: Bool { false }
+}
+
 public enum TranslationTone: String {
     case neutral
     case casual
@@ -30,6 +34,7 @@ public enum TranslationTone: String {
 }
 
 func _internal_translate(network: Network, text: String, toLang: String, entities: [MessageTextEntity] = [], tone: TranslationTone = .neutral, peer: Api.InputPeer? = nil, messageId: Int32? = nil) -> Signal<(String, [MessageTextEntity])?, TranslationError> {
+    guard NativeTelegramTranslationPolicy.isEnabled else { return .fail(.generic) }
     var flags: Int32 = 0
 
     if tone != .neutral {
@@ -173,6 +178,7 @@ func _internal_composeRichMessageWithAI(account: Account, instantPage: InstantPa
 }
 
 func _internal_translateTexts(network: Network, texts: [(String, [MessageTextEntity])], toLang: String, tone: TranslationTone = .neutral) -> Signal<[(String, [MessageTextEntity])], TranslationError> {
+    guard NativeTelegramTranslationPolicy.isEnabled else { return .fail(.generic) }
     var flags: Int32 = 0
     flags |= (1 << 1)
     
@@ -218,6 +224,7 @@ func _internal_translateTexts(network: Network, texts: [(String, [MessageTextEnt
 }
 
 func _internal_translateMessages(account: Account, messageIds: [EngineMessage.Id], fromLang: String?, toLang: String, enableLocalIfPossible: Bool, tone: TranslationTone = .neutral) -> Signal<Never, TranslationError> {
+    guard NativeTelegramTranslationPolicy.isEnabled else { return .fail(.generic) }
     var signals: [Signal<Void, TranslationError>] = []
     for (peerId, messageIds) in messagesIdsGroupedByPeerId(messageIds) {
         signals.append(_internal_translateMessagesByPeerId(account: account, peerId: peerId, messageIds: messageIds, fromLang: fromLang, toLang: toLang, enableLocalIfPossible: enableLocalIfPossible, tone: tone))
@@ -236,6 +243,7 @@ public var engineExperimentalInternalTranslationService: ExperimentalInternalTra
 /// `messages.translateRichMessage`, stores each result as a `TranslationMessageAttribute` with the
 /// translated `InstantPage`, and returns the pages keyed by message id.
 func _internal_translateRichMessages(account: Account, inputPeer: Api.InputPeer, messageIds: [EngineMessage.Id], toLang: String, tone: TranslationTone = .neutral) -> Signal<[EngineMessage.Id: InstantPage], TranslationError> {
+    guard NativeTelegramTranslationPolicy.isEnabled else { return .fail(.generic) }
     var flags: Int32 = 0
     flags |= (1 << 0)
     if tone != .neutral {
@@ -282,6 +290,7 @@ func _internal_translateRichMessages(account: Account, inputPeer: Api.InputPeer,
 }
 
 private func _internal_translateMessagesByPeerId(account: Account, peerId: EnginePeer.Id, messageIds: [EngineMessage.Id], fromLang: String?, toLang: String, enableLocalIfPossible: Bool, tone: TranslationTone = .neutral) -> Signal<Void, TranslationError> {
+    guard NativeTelegramTranslationPolicy.isEnabled else { return .fail(.generic) }
     return account.postbox.transaction { transaction -> (Api.InputPeer?, [Message]) in
         return (transaction.getPeer(peerId).flatMap(apiInputPeer), messageIds.compactMap({ transaction.getMessage($0) }))
     }

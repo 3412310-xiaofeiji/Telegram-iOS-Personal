@@ -68,7 +68,8 @@ for forbidden in ['deleteMessages', 'clearHistory', 'removeItem', 'apiKey', 'Log
 assert 'JSONEncoder' not in horizon and 'JSONDecoder' not in horizon
 assert 'UserDefaults' not in horizon
 assert 'Apply green & white' not in horizon and '确认应用' not in horizon
-assert 'horizonRestoreAppearance(accountManager:' in native_settings
+assert 'horizonRestoreAppearance(accountManager:' not in native_settings  # redundant custom restore UI removed; backend/prefs below stay protected
+assert 'public func horizonRestoreAppearance(' in preferences
 assert 'horizonUsesBuiltinAppearance ? horizonAppearancePreset(settings) : settings' in preferences
 assert 'Bundle.main.bundleIdentifier == "org.h3412310.horizonchat"' in preferences
 assert 'HorizonAppGroupIdentifier' in preferences
@@ -93,7 +94,7 @@ assert '.suffix(256)' in horizon
 assert 'horizonSafeStartupPhases(input).map' in horizon
 assert 'group-v1:' in startup and 'pin.hasPrefix("group-v1:")' in horizon
 assert 'deleteMessages' not in native_settings and 'clearHistory' not in native_settings
-assert '不是 ChatGPT 帐号登录' in native_settings
+assert '手动 API Key 翻译设置' in native_settings and 'ChatGPT 官方登录与翻译' in native_settings
 # Run the actual production Swift sanitizer on the macOS CI host, not a Python reimplementation.
 start = horizon.index('func horizonSafeStartupPhases(')
 end = horizon.index('\nfunc horizonDiagnosticReport', start)

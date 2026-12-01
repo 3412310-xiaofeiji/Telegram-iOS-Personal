@@ -2230,6 +2230,7 @@ extension ChatControllerImpl {
                         hasAutoTranslate,
                         ApplicationSpecificNotice.translationSuggestion(accountManager: context.sharedContext.accountManager)
                     ) |> mapToSignal { isPremium, isHidden, hasAutoTranslate, counterAndTimestamp -> Signal<ChatPresentationTranslationState?, NoError> in
+                        guard NativeTelegramTranslationPolicy.isEnabled else { return .single(nil) }
                         var maybeSuggestPremium = false
                         if counterAndTimestamp.0 >= 3 {
                             maybeSuggestPremium = true

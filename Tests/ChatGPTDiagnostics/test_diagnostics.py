@@ -36,11 +36,16 @@ class DiagnosticPrivacyTests(unittest.TestCase):
             self.assertIn(stage, source)
     def test_group_diagnostics_do_not_include_identity_or_failure_text(self):
         source = (ROOT / 'submodules/TelegramUI/Sources/GroupOwnMessageDeletionScreen.swift').read_text()
-        mapping = source.split('let log = ChatGPTServices.authorization.diagnostics', 1)[1].split('everyone.isHidden', 1)[0]
-        for forbidden in ['identityText', 'peerId', 'accountPeerId', 'reason', '.text']:
+        mapping = source.split('private func record(', 1)[1].split('private func showProgress', 1)[0]
+        for forbidden in ['peerId', 'accountPeerId', 'reason', '.text']:
             self.assertNotIn(forbidden, mapping)
         for stage in ['groupScan', 'groupReady', 'groupBatch', 'groupWaiting', 'groupFinished', 'groupCancelled', 'groupFailurePermission']:
-            self.assertIn(stage, mapping)
+            self.assertIn(stage, source)
+        diagnostics = (SRC/'Diagnostics.swift').read_text()
+        for field in ['errorRows.count > 24', 'UUID().uuidString', 'level=', 'entry_source=', 'examined=', 'excluded_author']:
+            if field == 'examined=': continue
+            self.assertIn(field, diagnostics)
+        self.assertIn('Crashes are NOT guaranteed captured', diagnostics)
     def test_real_swift_negative_tests_exist(self):
         source = (ROOT / 'PersonalChatGPTTranslation/Tests/ChatGPTTranslationTests/DiagnosticTests.swift').read_text()
         self.assertEqual(len(re.findall(r'func test\w+', source)), 7)

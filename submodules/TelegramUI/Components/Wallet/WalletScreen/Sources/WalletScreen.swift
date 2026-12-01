@@ -1,4 +1,5 @@
 import Foundation
+import ChatGPTTranslation
 import UIKit
 import LocalAuthentication
 import Display
@@ -432,7 +433,7 @@ private final class WalletNavigationBalanceComponent: Component {
                     maxDecimalPositions: 2
                 )
             } else {
-                formattedBalance = "0"
+                formattedBalance = "—"
             }
 
             let formattedFiatBalance: String
@@ -1604,10 +1605,10 @@ private final class WalletScreenComponent: Component {
         }
 
         private var displayBalance: Int64? {
-            guard let balance = self.walletState?.balance.currentValue else {
-                return nil
-            }
-            return balance.magnitude < 1_000_000 ? 0 : balance
+            // Only a fresh successful server state is displayed as an amount.
+            // Loading/stale caches are not presented as live balance or spendability.
+            guard let state = self.walletState, case let .value(balance, _) = state.balance else { return nil }
+            return balance
         }
 
         private var walletAddress: String? {
@@ -3215,6 +3216,26 @@ private final class WalletScreenComponent: Component {
                     self.updateSuppressedCollectibles(walletState)
                     self.observePendingTransfers(walletState)
                     let newCardError = walletState.cardStickerSaveError != self.walletState?.cardStickerSaveError
+                    if self.walletState?.balance != walletState.balance {
+                        let log = ChatGPTServices.authorization.diagnostics
+                        switch walletState.balance {
+                        case .idle: log.record(.walletBalanceUnknown)
+                        case .loading: log.record(.walletBalanceLoading)
+                        case .value: log.record(.walletBalanceAvailable)
+                        case let .stale(_, error, _):
+                            let reason: SIWCWalletFailure
+                            let http: Int?
+                            switch error {
+                            case .unavailable: reason = .unavailable; http = nil
+                            case .network: reason = .network; http = nil
+                            case .timeout: reason = .timeout; http = nil
+                            case .invalidData: reason = .invalidData; http = nil
+                            case .engine: reason = .engine; http = nil
+                            case let .http(statusCode): reason = .http; http = statusCode
+                            }
+                            log.record(.walletBalanceStale, http: http, walletFailure: reason)
+                        }
+                    }
                     self.walletState = walletState
                     if newCardError, let error = walletState.cardStickerSaveError { self.presentCardSaveError(error) }
                     if previousPhase != walletState.phase || previousWalletAddress != walletState.walletAddress {
@@ -3440,7 +3461,7 @@ private final class WalletScreenComponent: Component {
                             color: environment.theme.list.itemCheckColors.foregroundColor
                         ))
                     ),
-                    isEnabled: walletAddress != nil,
+                    isEnabled: walletAddress != nil && self.displayBalance != nil,
                     action: { [weak self] in
                         self?.openReceive()
                     }
@@ -3478,7 +3499,7 @@ private final class WalletScreenComponent: Component {
                             color: environment.theme.list.itemCheckColors.foregroundColor
                         ))
                     ),
-                    isEnabled: walletAddress != nil && !self.isResolvingSigningAccess,
+                    isEnabled: walletAddress != nil && self.displayBalance != nil && !self.isResolvingSigningAccess,
                     displaysProgress: self.isResolvingSigningAccess,
                     action: { [weak self] in
                         self?.openSend()

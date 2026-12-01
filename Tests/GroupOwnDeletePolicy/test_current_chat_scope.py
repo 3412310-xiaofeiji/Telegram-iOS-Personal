@@ -16,10 +16,16 @@ class CurrentChatScopeTests(unittest.TestCase):
         for fact in ['self.chatKind == .privateChat, data.fromId == nil, outgoing', 'data.peerId.peerId == self.peerId, message.authorId == self.accountPeerId', 'rawAuthor == message.authorId', 'channelPeer: self.chatKind == .supergroup']:
             self.assertIn(fact,W)
     def test_actual_click_entries_and_two_stage_explicit_mode(self):
-        self.assertEqual(C.count('presentOwnMessageTools(openOriginal: original)'),2)
-        for fact in ['confirmOnlyMe', 'confirm(mode: .onlyMe)', 'confirm(mode: .everyone)', 'session.confirm(mode: mode)', 'TextAlertAction(type: .destructiveAction', 'groupConfirmationCancelled', 'UIApplication.didEnterBackgroundNotification']:
+        self.assertNotIn('presentOwnMessageTools', C + U)
+        menu = (R/'submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift').read_text()
+        self.assertIn('批量删除本聊天中我发的消息…', menu)
+        self.assertIn('message.author?.id == context.account.peerId', menu)
+        self.assertIn('message.id.peerId == peerId', menu)
+        self.assertIn('source: .messageDeleteMenu', menu)
+        self.assertEqual(menu.count('interfaceInteraction.deleteMessages(selectAll ? messages : [message], controller, f)'), 2)
+        for fact in ['choose(.onlyMe', 'choose(.everyone', 'session.confirm(mode: mode)', 'color: .destructive', 'groupConfirmationCancelled', 'UIApplication.didEnterBackgroundNotification']:
             self.assertIn(fact,U)
-        self.assertIn('onlyMe.isHidden = selected == 0 || session.chatKind == .supergroup',U)
+        self.assertIn('if session.chatKind != .supergroup',U)
     def test_all_stages_finite_and_unknown_batch_not_replayed(self):
         for event in ['groupEntryMenu','groupEntry','groupCapability','groupScanPage','groupPreview','groupConfirmationPrompt','groupConfirmation','groupRevalidate','groupSubmit','groupAcknowledged','groupFinished','groupCancelled']:
             self.assertIn(event,D)

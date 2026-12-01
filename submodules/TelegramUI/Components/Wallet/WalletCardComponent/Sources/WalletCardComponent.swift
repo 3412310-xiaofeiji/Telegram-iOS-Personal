@@ -141,7 +141,7 @@ public final class WalletCardComponent: Component {
                     element = SummaryAccessibilityElement(accessibilityContainer: self)
                     self.summaryAccessibilityElement = element
                 }
-                var balanceText = "0"
+                var balanceText = "余额暂不可用"
                 if let balance = component.balance {
                     balanceText = formatTonAmountText(balance, dateTimeFormat: component.dateTimeFormat, maxDecimalPositions: 2)
                 }
@@ -921,7 +921,7 @@ public final class WalletCardComponent: Component {
                     maxDecimalPositions: 2
                 )
             } else {
-                formattedBalance = "0"
+                formattedBalance = "—"
             }
 
             let integralText: String

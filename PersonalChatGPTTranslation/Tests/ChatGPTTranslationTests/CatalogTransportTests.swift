@@ -76,4 +76,31 @@ final class CatalogTransportTests: XCTestCase {
         XCTAssertTrue(log.snapshot().contains("content_type=other"))
         XCTAssertEqual(SIWCDiagnostics.safeError(error), "response_too_large")
     }
+    func testTwoMiBCatalogReceiptBoundariesAndObservedLargeJSON() async throws {
+        for size in [850_906, 2_097_152] {
+            let request = CatalogFixtureProtocol.request(headers: ["Content-Type": "application/json"], chunks: [Data(repeating: 32, count: size)])
+            let (body, status) = try await transport().send(request, maximumBytes: 2_097_152)
+            XCTAssertEqual(status, 200); XCTAssertEqual(body.count, size)
+        }
+        for declared in [false, true] {
+            var headers = ["Content-Type": "application/json"]
+            if declared { headers["Content-Length"] = "2097153" }
+            let request = CatalogFixtureProtocol.request(headers: headers, chunks: [Data(repeating: 32, count: 2_097_153)])
+            do { _ = try await transport().send(request, maximumBytes: 2_097_152); XCTFail("Never accept cap+1") }
+            catch let error as SIWCResponseLimitError {
+                XCTAssertEqual(error.cap, 2_097_152)
+                XCTAssertEqual(error.phase, declared ? .declaredLength : .receivedBytes)
+                XCTAssertEqual(error.received, declared ? 0 : 2_097_153)
+            }
+        }
+    }
+    func testLargerBudgetCannotBeRequestedForInferenceOrTokenEndpoint() async throws {
+        for url in [Wire.responses, Wire.token] {
+            do { _ = try await transport().send(URLRequest(url: url), maximumBytes: 2_097_152); XCTFail("Catalog-only allowance") }
+            catch { XCTAssertEqual(error as? SIWCError, .network) }
+        }
+        do { _ = try await transport().send(URLRequest(url: Wire.models), maximumBytes: 2_097_153); XCTFail("Still bounded") }
+        catch { XCTAssertEqual(error as? SIWCError, .network) }
+    }
+
 }

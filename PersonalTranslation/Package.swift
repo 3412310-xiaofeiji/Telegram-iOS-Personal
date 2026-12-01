@@ -5,8 +5,9 @@ let package = Package(
     name: "ManualAITranslation",
     platforms: [.iOS(.v15), .macOS(.v13)],
     products: [.library(name: "ManualAITranslation", targets: ["ManualAITranslation"])],
+    dependencies: [.package(path: "../PersonalChatGPTTranslation")],
     targets: [
-        .target(name: "ManualAITranslation"),
+        .target(name: "ManualAITranslation", dependencies: [.product(name: "ChatGPTTranslation", package: "personalchatgpttranslation")]),
         .testTarget(name: "ManualAITranslationTests", dependencies: ["ManualAITranslation"])
     ]
 )

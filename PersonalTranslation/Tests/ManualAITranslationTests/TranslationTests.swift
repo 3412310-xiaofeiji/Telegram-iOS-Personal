@@ -102,4 +102,37 @@ final class TranslationTests: XCTestCase {
         try keychain.clear()
         XCTAssertNil(try keychain.read())
     }
+    func testExplicitBaseURLResolutionAndFullEndpointPreservation() throws {
+        for (base, expected) in [
+            ("https://api.openai.com", "https://api.openai.com/v1/chat/completions"),
+            ("https://api.deepseek.com/v1", "https://api.deepseek.com/v1/chat/completions"),
+            ("https://dashscope.aliyuncs.com/compatible-mode/v1/", "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"),
+            ("https://generativelanguage.googleapis.com/v1beta/openai", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+        ] {
+            XCTAssertEqual(try ProviderConfiguration(endpoint: base, model: "synthetic", targetLanguage: "中文", isBaseURL: true).endpoint.absoluteString, expected)
+        }
+        XCTAssertEqual(try ProviderConfiguration(endpoint: "https://relay.invalid/custom-endpoint", model: "synthetic", targetLanguage: "中文").endpoint.absoluteString, "https://relay.invalid/custom-endpoint")
+    }
+    func testEndpointBoundKeychainDoesNotReuseOtherHostPathOrLegacyKeys() throws {
+        let service = "org.personal.translation.binding.tests." + UUID().uuidString
+        let a = TranslationKeychain(service: service, endpoint: URL(string: "https://a.invalid/v1/chat/completions")!)
+        let b = TranslationKeychain(service: service, endpoint: URL(string: "https://b.invalid/v1/chat/completions")!)
+        let path = TranslationKeychain(service: service, endpoint: URL(string: "https://a.invalid/custom")!)
+        let legacy = TranslationKeychain(service: service)
+        defer { try? a.clear(); try? b.clear(); try? path.clear(); try? legacy.clear() }
+        try legacy.save("synthetic-legacy-key")
+        XCTAssertNil(try a.read())
+        try a.save("synthetic-a-key")
+        XCTAssertNil(try b.read()); XCTAssertNil(try path.read())
+        XCTAssertEqual(try a.read(), "synthetic-a-key")
+        try b.save("synthetic-b-key"); try a.clear()
+        XCTAssertEqual(try b.read(), "synthetic-b-key")
+    }
+    func testControlCharactersAndSecretURLComponentsRejected() {
+        for endpoint in ["https://relay.invalid/x?api_key=synthetic", "https://synthetic@relay.invalid/v1", "https://relay.invalid/a b", "https://relay.invalid/\npath", "https://relay.invalid/#synthetic"] {
+            XCTAssertThrowsError(try ProviderConfiguration(endpoint: endpoint, model: "test", targetLanguage: "中文"))
+        }
+        XCTAssertThrowsError(try ProviderConfiguration(endpoint: "https://relay.invalid", model: "bad\nmodel", targetLanguage: "中文"))
+    }
+
 }

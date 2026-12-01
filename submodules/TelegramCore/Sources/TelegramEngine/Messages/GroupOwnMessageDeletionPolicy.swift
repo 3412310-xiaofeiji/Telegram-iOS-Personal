@@ -31,8 +31,19 @@ public struct GroupOwnMessageDeletionPolicy {
     public init(account: Int64, peer: Int64, pageLimit: Int = 10000, channelPeer: Bool = true) {
         self.account = account; self.peer = peer; self.pageLimit = pageLimit; self.channelPeer = channelPeer
     }
+    // Finite, mutually exclusive exclusion reasons; no IDs or text enter diagnostics.
+    public enum Exclusion { case author, incoming, special }
+    public private(set) var excludedAuthor = 0
+    public private(set) var excludedIncoming = 0
+    public private(set) var excludedSpecial = 0
+    public func exclusion(_ r: Record) -> Exclusion? {
+        if !r.userAuthor || r.author != account { return .author }
+        if !r.outgoing { return .incoming }
+        if !r.regular { return .special }
+        return nil
+    }
     public func accepts(_ r: Record) -> Bool {
-        r.id > 0 && r.peer == peer && r.channelPeer == channelPeer && r.cloud && r.userAuthor && r.author == account && r.outgoing && r.regular
+        r.id > 0 && r.peer == peer && r.channelPeer == channelPeer && r.cloud && exclusion(r) == nil
     }
     /// Empty server page only. Short pages, count estimates and placeholders are NOT proof.
     public mutating func consume(_ records: [Record]) throws -> [Int32] {
@@ -42,6 +53,14 @@ public struct GroupOwnMessageDeletionPolicy {
         for r in records {
             guard r.peer == peer, r.channelPeer == channelPeer, r.cloud, r.id > 0, Int64(r.id) < previous else { throw Failure.invalidPage }
             previous = Int64(r.id)
+        }
+        for r in records {
+            switch exclusion(r) {
+            case .author?: excludedAuthor += 1
+            case .incoming?: excludedIncoming += 1
+            case .special?: excludedSpecial += 1
+            case nil: break
+            }
         }
         pages += 1; examined += records.count
         if records.isEmpty { complete = true } else { offset = records.last!.id }

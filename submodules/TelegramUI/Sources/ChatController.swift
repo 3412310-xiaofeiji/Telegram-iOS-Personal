@@ -244,6 +244,7 @@ struct ScrolledToMessageId: Equatable {
 }
 
 public final class ChatControllerImpl: TelegramBaseController, ChatController, GalleryHiddenMediaTarget, UIDropInteractionDelegate {    
+    var ownMessageDeletionFlow: GroupOwnMessageDeletionFlow?
     var validLayout: ContainerViewLayout?
     
     public weak var parentController: ViewController?
@@ -6556,12 +6557,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
         self.navigationItem.titleView = self.chatTitleView
         self.chatTitleView?.tapAction = { [weak self] in
-            guard let self else { return }
-            let original = { [weak self] in
-                self?.openChatInfoFromHeader = true
-                self?.navigationButtonAction(.openChatInfo(expandAvatar: false, section: nil))
-            }
-            if !self.presentOwnMessageTools(openOriginal: original) { original() }
+            self?.openChatInfoFromHeader = true
+            self?.navigationButtonAction(.openChatInfo(expandAvatar: false, section: nil))
         }
         
         self.updateChatPresentationInterfaceState(animated: false, interactive: false, { state in
@@ -7207,6 +7204,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
 
     deinit {
+        ownMessageDeletionFlow?.cancel()
         let _ = ChatControllerCount.modify { value in
             return value - 1
         }
@@ -8447,6 +8445,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true { ownMessageDeletionFlow?.cancel() }
         self.forwardSideListAppearance(.willDisappear, animated: animated)
 
         self.walletTransferAnimationsVisible = false
@@ -8803,11 +8802,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     @objc func moreButtonPressed() {
         self.moreBarButton.play()
-        let original = { [weak self] in
-            guard let self else { return }
-            self.moreBarButton.contextAction?(self.moreBarButton.containerNode, nil)
-        }
-        if !self.presentOwnMessageTools(openOriginal: original) { original() }
+        self.moreBarButton.contextAction?(self.moreBarButton.containerNode, nil)
     }
     
     public func beginClearHistory(type: InteractiveHistoryClearingType) {
