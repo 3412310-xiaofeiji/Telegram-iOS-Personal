@@ -80,7 +80,25 @@ with tempfile.TemporaryDirectory(prefix='metal-gate-',dir=os.environ['RUNNER_TEM
         print('Installing missing Apple Metal Toolchain with official xcodebuild component downloader; no login/payment automation',flush=True)
         subprocess.run(['xcodebuild','-downloadComponent','MetalToolchain'],stdin=subprocess.DEVNULL,check=True,timeout=900)
         if not probe():
-            raise SystemExit('STOP: Metal Toolchain still cannot compile iPhoneOS AIR after official download; no shader skip or SDK override permitted')
+            # Mount only the selected downloaded official Metal component.
+            import re
+            info=subprocess.run(['xcodebuild','-showComponent','MetalToolchain'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=120)
+            print(info.stdout,flush=True)
+            match=re.search(r'^Asset Path:\s*(.+)$',info.stdout,re.MULTILINE)
+            root=pathlib.Path('/System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain')
+            candidates=[]
+            if match:
+                asset=pathlib.Path(match.group(1).strip()).resolve()
+                if root.resolve() in asset.parents and asset.is_dir():
+                    candidates=sorted(asset.glob('Restore/*.dmg'))
+            if len(candidates) != 1:
+                raise SystemExit('STOP: selected official Metal component must have exactly one Restore DMG; no guessed toolchain')
+            print('Mounting selected Apple Metal component read-only:',candidates[0],flush=True)
+            subprocess.run(['hdiutil','attach','-readonly','-nobrowse',str(candidates[0])],stdin=subprocess.DEVNULL,check=True,timeout=180)
+            subprocess.run(['xcrun','--kill-cache'],stdin=subprocess.DEVNULL,check=True,timeout=30)
+            subprocess.run(['xcodebuild','-showComponent','MetalToolchain'],stdin=subprocess.DEVNULL,check=True,timeout=120)
+            if not probe():
+                raise SystemExit('STOP: Metal Toolchain cannot compile iPhoneOS AIR after official download and read-only mount; no shader skip or SDK override permitted')
     print('METAL GATE PASS: real iPhoneOS AIR compiled; target air64-apple-ios15.0; selected Xcode/SDK unchanged',flush=True)
 METAL_GATE
 cc -std=c11 -Wall -Wextra -Werror Tests/HorizonStartup/storage_policy_test.c -o "$RUNNER_TEMP/horizon-storage-test"
