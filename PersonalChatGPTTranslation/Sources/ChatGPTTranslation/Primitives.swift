@@ -3,7 +3,7 @@ import CryptoKit
 import Security
 
 public enum SIWCError: Error, Equatable {
-    case cancelled, busy, invalidCallback, denied, invalidToken, invalidScopes
+    case cancelled, backgroundCancelled, authorizationUserCancelled, busy, invalidCallback, denied, invalidToken, invalidScopes
     case keychain, network, http(Int), tooLarge, protocolViolation, identityChanged
     case signedOut, planPermissionRequired, invalidModel, consentRequired, blockedText
     case failed, incomplete, interrupted, loopbackUnavailable, browserUnavailable, refreshPolicyUnknown

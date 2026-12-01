@@ -4,6 +4,10 @@ import Postbox
 import SwiftSignalKit
 internal import TelegramApi
 
+public enum GroupOwnMessageDeletionFailureCode {
+    case none, safetyValidation, rateLimit, permission, access, network
+}
+
 public enum GroupOwnMessageDeletionState: Equatable {
     case idle
     case scanning(examined: Int, selected: Int)
@@ -19,6 +23,7 @@ public enum GroupOwnMessageDeletionState: Equatable {
 /// Whole CURRENT SUPERGROUP only, all topics (threadId nil). No migration, basic groups,
 /// broadcast channels, private/secret chats, bot/anonymous/send-as or scheduled messages.
 public final class GroupOwnMessageDeletionSession {
+    public private(set) var diagnosticFailureCode: GroupOwnMessageDeletionFailureCode = .none
     public let accountPeerId: PeerId
     public let peerId: PeerId
     private let account: Account
@@ -51,18 +56,23 @@ public final class GroupOwnMessageDeletionSession {
     }
     private func fail(_ reason: String) {
         guard phase != 4 else { return }
+        if case .none = diagnosticFailureCode { diagnosticFailureCode = .safetyValidation }
         phase = 4; progress.stop(); rpc.set(nil); cleanup()
         promise.set(.failed(reason: reason, acknowledged: acknowledged, possiblyInFlight: inFlight))
     }
     private func wireFailure(_ text: String, context: String) {
         let reason: String
         if let seconds = GroupOwnMessageDeletionPolicy.floodSeconds(text) {
+            diagnosticFailureCode = .rateLimit
             reason = "服务器限流：要求等待 \(seconds) 秒。"
         } else if ["MESSAGE_DELETE_FORBIDDEN", "CHAT_ADMIN_REQUIRED", "USER_BANNED_IN_CHANNEL"].contains(text) {
+            diagnosticFailureCode = .permission
             reason = "服务器拒绝删除权限；不会降级为其他删除方式。"
         } else if ["PEER_ID_INVALID", "CHANNEL_PRIVATE", "USER_DEACTIVATED", "AUTH_KEY_UNREGISTERED", "SESSION_REVOKED"].contains(text) {
+            diagnosticFailureCode = .access
             reason = "聊天访问或当前账户授权不可用。"
         } else {
+            diagnosticFailureCode = .network
             reason = "服务器/网络请求失败，未获得有效确认。"
         }
         fail(context + "\n" + reason)

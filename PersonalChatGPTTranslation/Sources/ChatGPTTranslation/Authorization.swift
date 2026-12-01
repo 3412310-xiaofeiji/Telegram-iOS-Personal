@@ -57,6 +57,7 @@ private struct TokenResponse: Decodable {
 // One instance per connectionID, owned by the app service (not recreated for each screen).
 // Use different connectionIDs for separate account/workspace registrations.
 public actor ChatGPTAuthorization {
+    public nonisolated let diagnostics = SIWCDiagnostics()
     private static let hostLock = NSLock()
     private let transport: SIWCTransport
     private let storage: SIWCStorage
@@ -75,7 +76,14 @@ public actor ChatGPTAuthorization {
         self.prefix = "connection." + connectionID + "."
         self.transport = transport; self.storage = storage
     }
-    public func account() throws -> AccountSummary? { try storedCredential()?.summary }
+    public func account() throws -> AccountSummary? {
+        do {
+            let summary = try storedCredential()?.summary
+            if let summary = summary { diagnostics.record(summary.hasPlanPermission ? .accountPlanPermission : .accountIdentityOnly) }
+            else { diagnostics.record(.accountDisconnected) }
+            return summary
+        } catch { diagnostics.record(.accountReadFailed, error: error); throw error }
+    }
     private func storedCredential() throws -> Credential? {
         guard let data = try storage.read(prefix + "credential") else { return nil }
         let c = try JSONDecoder().decode(Credential.self, from: data); try c.validateStored()
@@ -122,10 +130,11 @@ public actor ChatGPTAuthorization {
         var url = URLComponents(url: Wire.authorize, resolvingAgainstBaseURL: false)!
         url.queryItems = params.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let result = url.url else { throw SIWCError.invalidCallback }
-        pending = attempt; return result
+        pending = attempt; diagnostics.record(.authorizationReady); return result
     }
     public func cancelAuthorization() { pending = nil; exchangeID = nil }
     public func completeAuthorization(callback: URL) async throws -> AccountSummary {
+        diagnostics.record(.authorizationCallbackReceived)
         guard let attempt = pending else { throw SIWCError.invalidCallback }
         // A callback is single-use even when malformed. A browser retry needs a fresh attempt.
         pending = nil; exchangeID = attempt.id
@@ -152,12 +161,14 @@ public actor ChatGPTAuthorization {
             else { throw SIWCError.invalidCallback }
             clientID = issued
         }
+        diagnostics.record(.authorizationCallbackValidated)
         var request = URLRequest(url: Wire.token); request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.httpBody = Wire.form(["grant_type": "authorization_code", "client_id": clientID,
             "code": code, "code_verifier": attempt.verifier, "redirect_uri": attempt.redirect.absoluteString,
             "resource": Wire.resource])
         let (data, status) = try await transport.send(request, maximumBytes: 65_536)
+        diagnostics.record(.tokenHTTP, error: status == 200 ? nil : SIWCError.http(status), http: status)
         try Task.checkCancellation()
         guard status == 200 else { throw SIWCError.http(status) }
         let response = try JSONDecoder().decode(TokenResponse.self, from: data)
@@ -195,6 +206,7 @@ public actor ChatGPTAuthorization {
                 request.httpBody = Wire.form(["grant_type": "refresh_token", "client_id": old.clientID,
                     "refresh_token": refreshToken, "resource": Wire.resource])
                 let (data, status) = try await transport.send(request, maximumBytes: 65_536)
+                self.diagnostics.record(.refreshHTTP, error: status == 200 ? nil : SIWCError.http(status), http: status)
                 try Task.checkCancellation()
                 if status != 200 {
                     let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -246,7 +258,10 @@ public actor ChatGPTAuthorization {
     func sendAuthorized(url: URL, body: Data? = nil, maximumBytes: Int) async throws -> Data {
         guard url == Wire.models || url == Wire.responses else { throw SIWCError.network }
         let credential = try await currentCredential()
-        guard credential.summary.hasPlanPermission else { throw SIWCError.planPermissionRequired }
+        guard credential.summary.hasPlanPermission else {
+            diagnostics.record(.permissionMissing, error: SIWCError.planPermissionRequired)
+            throw SIWCError.planPermissionRequired
+        }
         try Task.checkCancellation()
         let epoch = generation, id = UUID(), transport = self.transport
         var request = URLRequest(url: url)
@@ -260,6 +275,8 @@ public actor ChatGPTAuthorization {
         requests[id] = task
         defer { requests[id] = nil }
         let (data, status) = try await withTaskCancellationHandler(operation: { try await task.value }, onCancel: { task.cancel() })
+        diagnostics.record(url == Wire.models ? .modelsHTTP : .responsesHTTP,
+                           error: status == 200 ? nil : SIWCError.http(status), http: status)
         try Task.checkCancellation()
         guard generation == epoch, !signingOut else { throw SIWCError.cancelled }
         guard status == 200 else { throw SIWCError.http(status) }

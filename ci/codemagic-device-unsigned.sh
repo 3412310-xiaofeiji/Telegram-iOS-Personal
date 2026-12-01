@@ -33,12 +33,21 @@ def ensure_reviewed_ancestor(base):
 ensure_reviewed_ancestor(base)
 changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
 reviewed = {
-    'submodules/TelegramUI/Sources/GroupOwnMessageDeletionScreen.swift': '9cdc3418386f4d2c062bd4dd0174c22cc68e84f726ad864b172585f7c08af45e',
+    'submodules/TelegramUI/Sources/GroupOwnMessageDeletionScreen.swift': 'bd2ca2eebe7d96ac637d21a715704509d354e6d57640b73cde24b913f2a36323',
     'Tests/GroupOwnDeletePolicy/test_ui_compile_contract.py': '4de2be8acb3dc9300acf71b8255693b0242d1320fda2f5c3e7af6386206f1f55',
     'third-party/td/build-td-bazel.sh': '0f3991455e7c4ad8c52f7d9ac936d53d7217f89b0e8e997ce9a3a6440053755b',
     '.gitmodules': '40c628d6cf83557c40687c61aa501e23733862103c2f946a6f1f0c92ce584f8a',
     'submodules/SettingsUI/Sources/XiaofeijiSettingsController.swift': '286fad40aab2e85b46e65608ee7972c6100dec1ee1c2bd651fc29ee1f88dd76e',
     'Tests/ChatGPTIntegration/test_integration.py': '952e6d2abc85eea6b36c33941be76c50e31e32a997f418de89bbb5e75ecdc2a7',
+    'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Authorization.swift': '766e66cf735362406ae41304658b9fb7b23629d5f6f5662635177ecf8604d02d',
+    'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/ChatGPTSignInController.swift': 'a2ced06a2722e37cda4cb7a0501bbee5305d0984c71e5500c59610557a672be9',
+    'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Diagnostics.swift': 'c06a6f01c0a2da3d3938d466d0cfbbbc2c70ce76aa7e656767e7c4f5c7a06a77',
+    'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Presentation.swift': '365af87c9379976cc8c8899ace149cd0b6e4ef528cf7e07f0268a5a5fe684212',
+    'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Primitives.swift': '46a07926a25102f70b06a37e85d3e5cb8ec12a68b1079ed2790b92e30bff3a13',
+    'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Translation.swift': '862c3aa1967da87cb6b61b08b66f235d119268f9a59510765d829c8d72892bdf',
+    'PersonalChatGPTTranslation/Tests/ChatGPTTranslationTests/DiagnosticTests.swift': 'c15c112c6122b403d0b3e3b9190eb086e48e35dbf153be5b05f7e753d28e1514',
+    'Tests/ChatGPTDiagnostics/test_diagnostics.py': '9c8b6ce93bcc46337b04b953610472f6c7ccb1003670b9dde71641eea0f05928',
+    'submodules/TelegramCore/Sources/TelegramEngine/Messages/GroupOwnMessageDeletion.swift': '6abeb055e3fd771d88bb96ef835e2199aabfbc055710a99950446d214ea5df1a',
 }
 assert set(changed)<= {'codemagic.yaml','ci/codemagic-device-unsigned.sh','ci/verify-pinned-submodules.py'} | set(reviewed), 'Unexpected source changes require review'
 import hashlib
@@ -107,6 +116,8 @@ python3 Tests/HorizonStartup/test_source.py
 python3 Tests/HorizonTransfer/test_policy.py
 python3 Tests/XiaofeijiSettings/test_settings.py
 python3 Tests/ChatGPTIntegration/test_integration.py
+python3 Tests/ChatGPTDiagnostics/test_diagnostics.py
+sh PersonalChatGPTTranslation/verify-on-macos.sh
 python3 Tests/GroupOwnDeletePolicy/test_ui_compile_contract.py
 python3 Tests/GroupOwnDeletePolicy/run_tests.py
 
@@ -138,7 +149,7 @@ cleanup() {
 }
 trap 'status=$?; cleanup; exit "$status"' EXIT
 python3 - <<'PY'
-import json, os, re, sys
+import json, os, re, sys, time
 from types import SimpleNamespace
 sys.path.insert(0, 'build-system/Make')
 from BazelLocation import locate_bazel
@@ -170,6 +181,13 @@ command.set_configuration('debug_arm64' if mode.startswith('device-') else 'debu
 command.set_disable_provisioning_profiles()
 command.set_build_number(int(os.environ['GITHUB_RUN_NUMBER']))
 command.set_custom_target('//Telegram:Telegram')
+def invoke_timed(stage):
+    started = time.monotonic()
+    print(f'BUILD STAGE START: {stage}; jobs=3; memory=HOST_RAM*.65', flush=True)
+    try:
+        command.invoke_build()
+    finally:
+        print(f'BUILD STAGE END: {stage}; elapsed_seconds={time.monotonic() - started:.1f}', flush=True)
 command.common_args = [a for a in command.common_args if a != '--verbose_failures']
 command.common_build_args += ['--jobs=3', '--local_resources=memory=HOST_RAM*.65',
     '--features=apple.skip_codesign_simulator_bundles', '--noverbose_failures']
@@ -195,7 +213,7 @@ if mode.startswith('device-'):
     else:
         # Analysis gate must pass on this exact source/configuration before compile.
         command.common_build_args += ['--nobuild']
-        command.invoke_build()
+        invoke_timed('device-analysis')
         command.common_build_args.remove('--nobuild')
         # Compile the actual UI module (including the production deletion screen)
         # before application assembly. This is not the Foundation-only policy test.
@@ -206,12 +224,12 @@ if mode.startswith('device-'):
             '--cpu=ios_arm64', '--apple_platform_type=ios', '--ios_minimum_os=15.0']
         command.set_custom_target('//submodules/TelegramUI:TelegramUI')
         command.common_build_args += ui_args
-        command.invoke_build()
+        invoke_timed('production-TelegramUI')
         del command.common_build_args[-len(ui_args):]
         command.set_custom_target('//Telegram:Telegram')
         print('UI COMPILE GATE PASS: actual production TelegramUI compiled; full application archive still required', flush=True)
 # No remote/disk-cache service, no subcommand dump, no configuration upload.
-command.invoke_build()
+invoke_timed('full-Telegram-archive')
 if mode == 'device-analysis':
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
         f.write('## Unsigned device analysis passed\n\n'

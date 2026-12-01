@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // Keep this service alive for the app lifetime. All settings/screens share its refresh single-flight.
 public enum ChatGPTServices {
@@ -41,11 +42,15 @@ private final class SignInHost: UIViewController {
 private func safeSIWCMessage(_ error: Error) -> String {
     if error is CancellationError { return "请求已取消。" }
     switch error as? SIWCError {
-    case .cancelled: return "授权或请求已取消；如需继续请重新发起。"
+    case .cancelled: return "授权或请求已取消；请在本页安全诊断查看取消阶段。"
+    case .backgroundCancelled: return "App 切到后台，已按隐私规则取消当前操作。请保持小飞机前台重新发起，未放宽后台权限。"
+    case .authorizationUserCancelled: return "已关闭 Safari 授权页；未继续交换凭据。请重新发起授权。"
     case .denied: return "未授予授权；未发送翻译请求。"
     case .planPermissionRequired: return "此授权未包含 ChatGPT 计划使用权限，请重新授权或在 ChatGPT 设置检查资格。"
     case .http(401): return "授权已失效，请重新登录。"
     case .http(403): return "帐号或工作区不允许此请求，请检查 ChatGPT 权限。"
+    case .http(404), .http(405), .http(501): return "此帐号授权的接口不可用或不受支持；不会改用 Cookie 私有接口或付费 API。"
+    case .protocolViolation: return "服务器模型/响应结构不受支持，未把 API 模型目录当作 ChatGPT 计划资格。请复制安全诊断排查。"
     case .http(429): return "已达到使用限额；不会自动重试或切换付费 API。"
     case .refreshPolicyUnknown: return "服务器返回的刷新时间格式尚未公开支持；为避免提前刷新，已阻止自动续期。请重新使用 ChatGPT 登录。"
     case .signedOut: return "请先使用 ChatGPT 登录。"
@@ -70,6 +75,7 @@ public struct ChatGPTTranslationSettingsView: View {
     @State private var showSignIn = false
     @State private var status = ""
     @State private var busy = false
+    @State private var modelTask: Task<Void, Never>?
     public init(authorization: ChatGPTAuthorization = ChatGPTServices.authorization) { self.authorization = authorization }
     public var body: some View {
         Form {
@@ -94,7 +100,7 @@ public struct ChatGPTTranslationSettingsView: View {
                 }.disabled(busy || account == nil)
             }
             Section(header: Text("ChatGPT 可用模型")) {
-                Button("刷新此帐号的模型列表") { Task { await refreshModels() } }.disabled(busy || account?.hasPlanPermission != true)
+                Button("刷新此帐号的模型列表") { modelTask = Task { await refreshModels() } }.disabled(busy || account?.hasPlanPermission != true)
                 Picker("翻译模型", selection: $model) {
                     Text("请选择").tag("")
                     ForEach(models, id: \.slug) { Text($0.displayName).tag($0.slug) }
@@ -104,9 +110,24 @@ public struct ChatGPTTranslationSettingsView: View {
                 Text("仅在手动选择文本、预览并逐次确认后才外发。请求使用官方 Responses 接口，store=false；这不保证服务端零保留。只使用本帐号允许的模型和额度，可能消耗 ChatGPT 计划/额度。不会静默改走按量收费 API Key。")
                 Link("打开 ChatGPT 设置检查权限和用量", destination: URL(string: "https://chatgpt.com/#settings")!)
             }
+            Section(header: Text("安全诊断（本机内存）")) {
+                NavigationLink("查看 / 复制 / 导出安全诊断") {
+                    ChatGPTDiagnosticsView(diagnostics: authorization.diagnostics)
+                }
+                Text("仅记录阶段、安全错误码、HTTP 状态及模型数量。不会记录授权码、令牌、Cookie、API Key、帐号身份或聊天文本。重启或手动清空即丢弃；导出需您主动操作。")
+            }
             if !status.isEmpty { Text(status) }
         }
         .navigationTitle("ChatGPT 翻译")
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            if busy, modelTask != nil {
+                authorization.diagnostics.record(.modelsCancelledBackground)
+                modelTask?.cancel(); status = "切到后台，已取消模型请求；请保持前台后手动刷新。"
+            }
+        }
+        .onDisappear {
+            if modelTask != nil { authorization.diagnostics.record(.modelsCancelledView); modelTask?.cancel() }
+        }
         .task { do { account = try await authorization.account() } catch { status = safeSIWCMessage(error) } }
         .sheet(isPresented: $showSignIn) {
             NativeSignInSheet(authorization: authorization) { result in
@@ -119,12 +140,73 @@ public struct ChatGPTTranslationSettingsView: View {
         }
     }
     @MainActor private func refreshModels() async {
-        busy = true; defer { busy = false }
+        guard !busy, UIApplication.shared.applicationState == .active else { return }
+        busy = true; defer { busy = false; modelTask = nil }
         do {
-            models = try await ChatGPTTranslator(authorization: authorization).models()
+            let fetched = try await ChatGPTTranslator(authorization: authorization).models()
+            try Task.checkCancellation()
+            guard UIApplication.shared.applicationState == .active else { throw SIWCError.backgroundCancelled }
+            models = fetched
             if !models.contains(where: { $0.slug == model }) { model = "" }
             status = models.isEmpty ? "此帐号当前没有可显示模型。" : "模型列表已更新。"
-        } catch { models = []; status = safeSIWCMessage(error) }
+        } catch {
+            models = []; model = ""; enabled = false
+            if UIApplication.shared.applicationState != .active { status = safeSIWCMessage(SIWCError.backgroundCancelled) }
+            else { status = safeSIWCMessage(error) }
+        }
+    }
+}
+
+private struct SafeDiagnosticDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.plainText] }
+    var text: String
+    init(text: String) { self.text = text }
+    init(configuration: ReadConfiguration) throws {
+        text = String(data: configuration.file.regularFileContents ?? Data(), encoding: .utf8) ?? ""
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
+    }
+}
+
+private struct ChatGPTDiagnosticsView: View {
+    let diagnostics: SIWCDiagnostics
+    @State private var text = ""
+    @State private var exporting = false
+    @State private var document = SafeDiagnosticDocument(text: "")
+    @State private var notice = ""
+    var body: some View {
+        VStack(alignment: .leading) {
+            Text("仅本机最近 160 条安全事件；不自动上传。导出文件由您选择保存位置。")
+            HStack {
+                Button("刷新") { text = diagnostics.snapshot() }
+                Button("复制") { text = diagnostics.snapshot(); UIPasteboard.general.string = text; notice = "已复制安全诊断（剪贴板可能被其他 App 读取）。" }
+                Button("导出 .txt…") { text = diagnostics.snapshot(); document = SafeDiagnosticDocument(text: text); exporting = true }
+                Button("清空", role: .destructive) { diagnostics.clear(); text = diagnostics.snapshot(); notice = "已清空本机内存诊断；已复制或导出的副本需自行删除。" }
+            }
+            if !notice.isEmpty { Text(notice) }
+            ScrollView { Text(text).font(.system(.caption, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+        }
+        .padding()
+        .navigationTitle("ChatGPT 安全诊断")
+        .onAppear { text = diagnostics.snapshot() }
+        .fileExporter(isPresented: $exporting, document: document, contentType: .plainText,
+                      defaultFilename: "ChatGPT-safe-diagnostics") { result in
+            switch result {
+            case .success: notice = "安全诊断已导出。"
+            case .failure: notice = "导出未完成或已取消；没有自动上传。"
+            }
+        }
+    }
+}
+
+private struct ChatGPTDiagnosticsRoot: View {
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        NavigationView {
+            ChatGPTDiagnosticsView(diagnostics: ChatGPTServices.authorization.diagnostics)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { dismiss() } } }
+        }
     }
 }
 
@@ -139,6 +221,9 @@ private struct ChatGPTSettingsRoot: View {
 }
 
 @MainActor public enum ChatGPTTranslationPresentation {
+    public static func diagnosticsController() -> UIViewController {
+        UIHostingController(rootView: ChatGPTDiagnosticsRoot())
+    }
     public static func settingsController() -> UIViewController {
         UIHostingController(rootView: ChatGPTSettingsRoot())
     }
@@ -184,9 +269,12 @@ private struct ChatGPTTranslationView: View {
             Button("发送此段文本") { start() }
         } message: { Text("仅外发本页显示的文本，不含聊天历史。使用 ChatGPT 可用计划/额度；不会转用付费 API Key。服务端隐私政策适用。") }
         .onDisappear { task?.cancel() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            if busy { authorization.diagnostics.record(.translationCancelledBackground); task?.cancel() }
+        }
     }
     @MainActor private func start() {
-        guard enabled, !busy else { return }
+        guard enabled, !busy, UIApplication.shared.applicationState == .active else { return }
         result = ""; status = ""; busy = true
         let capturedModel = model, capturedTarget = target
         task = Task { @MainActor in

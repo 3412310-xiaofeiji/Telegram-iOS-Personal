@@ -76,9 +76,17 @@ public actor ChatGPTTranslator {
     private let authorization: ChatGPTAuthorization
     public init(authorization: ChatGPTAuthorization) { self.authorization = authorization }
     public func models() async throws -> [ChatGPTModel] {
+        authorization.diagnostics.record(.modelsStart)
+        do { return try await loadModels() }
+        catch { authorization.diagnostics.record(.modelsFailed, error: error); throw error }
+    }
+    private func loadModels() async throws -> [ChatGPTModel] {
         let data = try await authorization.sendAuthorized(url: Wire.models, maximumBytes: 262_144)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let models = object["models"] as? [[String: Any]], models.count <= 1024 else { throw SIWCError.protocolViolation }
+              let models = object["models"] as? [[String: Any]], models.count <= 1024 else {
+            authorization.diagnostics.record(.modelsUnsupportedSchema, error: SIWCError.protocolViolation)
+            throw SIWCError.protocolViolation
+        }
         var result: [ChatGPTModel] = [], seen = Set<String>()
         for model in models where model["visibility"] as? String == "list" {
             guard let slug = model["slug"] as? String, Wire.printable(slug, max: 256),
@@ -86,6 +94,7 @@ public actor ChatGPTTranslator {
                   seen.insert(slug).inserted else { throw SIWCError.protocolViolation }
             result.append(ChatGPTModel(slug: slug, displayName: name))
         }
+        authorization.diagnostics.record(.modelsParsed, received: models.count, accepted: result.count)
         return result
     }
     public func translate(_ input: ChatGPTTranslationInput, targetLanguage: String,

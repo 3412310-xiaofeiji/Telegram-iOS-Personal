@@ -10,6 +10,7 @@ import AccountContext
 import AlertUI
 import ContextUI
 import LocalizedPeerData
+import ChatGPTTranslation
 
 /// A separate current-chat screen: never a global Settings deletion action.
 final class GroupOwnMessageDeletionScreen: ViewController {
@@ -43,7 +44,10 @@ final class GroupOwnMessageDeletionScreen: ViewController {
         close.setTitle("停止并关闭", for: .normal)
         everyone.addTarget(self, action: #selector(confirmEveryone), for: .touchUpInside)
         close.addTarget(self, action: #selector(stop), for: .touchUpInside)
-        let stack = UIStackView(arrangedSubviews: [header, identity, status, everyone])
+        let diagnostics = UIButton(type: .system)
+        diagnostics.setTitle("查看 / 复制 / 导出安全诊断", for: .normal)
+        diagnostics.addTarget(self, action: #selector(openDiagnostics), for: .touchUpInside)
+        let stack = UIStackView(arrangedSubviews: [header, identity, status, everyone, diagnostics])
         stack.axis = .vertical; stack.spacing = 20
         let scroll = UIScrollView()
         displayNode.view.addSubview(scroll); displayNode.view.addSubview(close)
@@ -82,6 +86,26 @@ final class GroupOwnMessageDeletionScreen: ViewController {
         }))
     }
     private func render(_ state: GroupOwnMessageDeletionState) {
+        let log = ChatGPTServices.authorization.diagnostics
+        switch state {
+        case .idle: break
+        case let .scanning(examined, selected): log.record(.groupScan, processed: examined, total: selected)
+        case let .ready(selected, examined): log.record(.groupReady, processed: examined, total: selected)
+        case let .deleting(acknowledged, skipped, total): log.record(.groupBatch, processed: acknowledged, total: total, skipped: skipped)
+        case let .waiting(seconds): log.record(.groupWaiting, pending: seconds)
+        case let .finished(acknowledged, skipped, total): log.record(.groupFinished, processed: acknowledged, total: total, skipped: skipped)
+        case let .cancelled(acknowledged, possiblyInFlight): log.record(.groupCancelled, processed: acknowledged, pending: possiblyInFlight)
+        case let .failed(_, acknowledged, possiblyInFlight):
+            let event: SIWCDiagnosticEvent
+            switch session.diagnosticFailureCode {
+            case .none, .safetyValidation: event = .groupFailureSafety
+            case .rateLimit: event = .groupFailureRateLimit
+            case .permission: event = .groupFailurePermission
+            case .access: event = .groupFailureAccess
+            case .network: event = .groupFailureNetwork
+            }
+            log.record(event, processed: acknowledged, pending: possiblyInFlight)
+        }
         everyone.isHidden = true; readyCount = nil
         switch state {
         case .idle: break
@@ -112,6 +136,9 @@ final class GroupOwnMessageDeletionScreen: ViewController {
             })
         ])
         present(alert, in: .window(.root))
+    }
+    @objc private func openDiagnostics() {
+        context.sharedContext.applicationBindings.presentNativeController(ChatGPTTranslationPresentation.diagnosticsController())
     }
     @objc private func stop() { session.cancel(); dismiss() }
     override func dismiss(completion: (() -> Void)? = nil) {
