@@ -4118,6 +4118,7 @@ private func languageSearchableItems(context: AccountContext, localizations: [Lo
             }
         )
     )
+    if NativeTelegramTranslationPolicy.isEnabled {
     items.append(
         SettingsSearchableItem(
             id: "language/show-button",
@@ -4152,6 +4153,7 @@ private func languageSearchableItems(context: AccountContext, localizations: [Lo
                 present(.push, translationSettingsController(context: context))
             })
     )
+    }
     
     var index: Int32 = 1
     for localization in localizations {

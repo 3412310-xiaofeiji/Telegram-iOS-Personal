@@ -83,3 +83,8 @@ assert 'walletFailure: reason' in wallet_screen
 assert 'self.displayBalance != nil && !self.isResolvingSigningAccess' in wallet_screen
 assert 'account.network.request(Api.functions.wallet.getState())' in read('submodules/TelegramCore/Sources/TelegramEngine/Wallet/Wallet.swift')
 print('PASS: unknown/stale wallet amount is not zero, VoiceOver unavailable, fresh balance gate, original wallet.getState chain preserved; no transaction test')
+
+search = read("submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift")
+gated = search.split("if NativeTelegramTranslationPolicy.isEnabled {", 1)[1].split("var index: Int32 = 1", 1)[0]
+for item in ["language/show-button", "language/translate-chats", "language/do-not-translate"]: assert item in gated
+assert "language/set/" not in gated
