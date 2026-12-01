@@ -7,7 +7,7 @@ let package = Package(
     products: [.library(name: "ManualAITranslation", targets: ["ManualAITranslation"])],
     dependencies: [.package(path: "../PersonalChatGPTTranslation")],
     targets: [
-        .target(name: "ManualAITranslation", dependencies: [.product(name: "ChatGPTTranslation", package: "personalchatgpttranslation")]),
+        .target(name: "ManualAITranslation", dependencies: [.product(name: "ChatGPTTranslation", package: "personalchatgpttranslation")], linkerSettings: [.linkedLibrary("z")]),
         .testTarget(name: "ManualAITranslationTests", dependencies: ["ManualAITranslation"])
     ]
 )

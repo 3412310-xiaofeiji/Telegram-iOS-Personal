@@ -22,8 +22,8 @@ public struct ChatGPTTranslationInput {
 }
 
 // A cap is enforced during network receipt; partial output never becomes a successful translation.
-struct ResponsesSSE {
-    static func translation(_ data: Data) throws -> String {
+public enum ResponsesSSE {
+    public static func translation(_ data: Data) throws -> String {
         guard data.count <= 1_048_576 else { throw SIWCError.tooLarge }
         guard var text = String(data: data, encoding: .utf8) else { throw SIWCError.protocolViolation }
         text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")

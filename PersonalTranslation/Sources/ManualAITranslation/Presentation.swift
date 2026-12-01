@@ -10,7 +10,12 @@ import ChatGPTTranslation
     }
 }
 
-public struct ManualTranslationView: View {
+@MainActor public struct ManualTranslationView: View {
+    @StateObject private var imported = ImportedProviderStore()
+    @AppStorage("personalAI.importedSelection") private var importedSelection = ""
+    private var chosen: ImportedProvider? { imported.providers.first { $0.id == importedSelection } }
+    private var destinationLabel: String { chosen?.endpoint ?? (importedSelection.isEmpty ? endpoint : "所选供应商已移除，请重新选择") }
+    private var chosenModel: String { chosen?.selectedModel ?? model }
     private let selection: TranslationSelection
     @AppStorage("personalAI.enabled") private var enabled = false
     @AppStorage("personalAI.endpoint") private var endpoint = "https://api.openai.com/v1/chat/completions"
@@ -29,8 +34,13 @@ public struct ManualTranslationView: View {
             Form {
                 Section(header: Text("选中文本")) { Text(selection.text).textSelection(.enabled) }
                 Section(header: Text("外部翻译服务")) {
-                    Text(endpoint)
-                    Text("模型：\(model) · 目标语言：\(target)")
+                    Picker("翻译供应商", selection: $importedSelection) {
+                        Text("原有手填 API 配置").tag("")
+                        ForEach(imported.providers) { Text($0.name).tag($0.id) }
+                    }
+                    Text(destinationLabel)
+                    Text("模型：\(chosenModel) · 目标语言：\(target)")
+                    NavigationLink("供应商授权导入与模型选择") { ImportedProvidersView() }
                     Text("仅发送这段文本，不含聊天历史。第三方可能保存内容，API 可能计费。")
                     if !enabled { Text("请先开启并配置 API 翻译。") }
                     NavigationLink("API 翻译设置") { ManualTranslationSettingsView() }
@@ -45,19 +55,28 @@ public struct ManualTranslationView: View {
             .alert("发送给此外部服务？", isPresented: $showConfirmation) {
                 Button("取消", role: .cancel) {}
                 Button("发送这段文本") { start() }
-            } message: { Text("\(endpoint)\n目标语言：\(target)\n仅发送上方选中文本，API 可能计费。") }
-        }.onDisappear { task?.cancel() }
+            } message: { Text("\(destinationLabel)\n目标语言：\(target)\n仅发送上方选中文本，API 可能计费。") }
+        }.onAppear { imported.reload() }
+        .onDisappear { task?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in task?.cancel() }
     }
     @MainActor private func start() {
         task?.cancel(); result = ""; status = ""; busy = true
         let capturedEndpoint = endpoint, capturedModel = model, capturedTarget = target, capturedBase = isBaseURL
+        let capturedProvider = chosen, capturedImportedSelection = importedSelection
         task = Task { @MainActor in
             defer { busy = false }
             do {
-                let config = try ProviderConfiguration(endpoint: capturedEndpoint, model: capturedModel, targetLanguage: capturedTarget, isBaseURL: capturedBase)
-                guard let key = try TranslationKeychain(endpoint: config.endpoint).read() else { throw TranslationFailure.missingKey }
-                let translated = try await TranslationProvider().translate(selection, configuration: config, apiKey: key, confirmed: true)
+                let translated: String
+                if let provider = capturedProvider {
+                    translated = try await CodexImportedClient.shared.translate(provider, selection: selection, target: capturedTarget, confirmed: true)
+                } else {
+                    // Deleted/missing imported supplier is never a reason to fall back to another service.
+                    guard capturedImportedSelection.isEmpty else { throw TranslationFailure.invalidConfiguration }
+                    let config = try ProviderConfiguration(endpoint: capturedEndpoint, model: capturedModel, targetLanguage: capturedTarget, isBaseURL: capturedBase)
+                    guard let key = try TranslationKeychain(endpoint: config.endpoint).read() else { throw TranslationFailure.missingKey }
+                    translated = try await TranslationProvider().translate(selection, configuration: config, apiKey: key, confirmed: true)
+                }
                 try Task.checkCancellation(); result = translated
             } catch is CancellationError { status = "请求已取消。" }
             catch {
@@ -86,7 +105,7 @@ public struct ManualTranslationView: View {
     }
 }
 
-public struct ManualTranslationSettingsView: View {
+@MainActor public struct ManualTranslationSettingsView: View {
     @AppStorage("personalAI.enabled") private var enabled = false
     @AppStorage("personalAI.endpoint") private var endpoint = "https://api.openai.com/v1/chat/completions"
     @AppStorage("personalAI.baseURL") private var isBaseURL = false
@@ -99,7 +118,10 @@ public struct ManualTranslationSettingsView: View {
     public init() {}
     public var body: some View {
         Form {
-            Toggle("开启 API 翻译", isOn: $enabled)
+            Toggle("开启手动外部翻译", isOn: $enabled)
+            Section(header: Text("多个供应商与独立模型")) {
+                NavigationLink("导入授权文件 / 供应商与模型") { ImportedProvidersView() }
+            }
             Section(header: Text("OpenAI 兼容协议")) {
                 Picker("地址类型", selection: $isBaseURL) {
                     Text("完整接口地址").tag(false)

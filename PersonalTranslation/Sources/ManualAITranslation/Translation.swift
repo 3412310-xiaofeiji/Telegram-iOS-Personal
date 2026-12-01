@@ -151,8 +151,10 @@ public struct TranslationProvider {
 public final class TranslationKeychain {
     private let service: String
     private let account: String
-    public init(service: String = "org.personal.manual-ai-translation", endpoint: URL? = nil) {
+    private let maximumBytes: Int
+    public init(service: String = "org.personal.manual-ai-translation", endpoint: URL? = nil, maximumBytes: Int = 4096) {
         self.service = service
+        self.maximumBytes = min(131072, max(1, maximumBytes))
         self.account = endpoint.map(Self.boundAccount) ?? "provider-api-key"
     }
     static func boundAccount(_ endpoint: URL) -> String {
@@ -172,7 +174,7 @@ public final class TranslationKeychain {
         return text
     }
     public func save(_ value: String) throws {
-        guard !value.isEmpty, value.utf8.count <= 4096,
+        guard !value.isEmpty, value.utf8.count <= maximumBytes,
               value.unicodeScalars.allSatisfy({ (33...126).contains($0.value) }) else { throw TranslationFailure.missingKey }
         let attrs: [String: Any] = [kSecValueData as String: Data(value.utf8),
                                    kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]

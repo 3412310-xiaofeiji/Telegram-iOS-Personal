@@ -17,6 +17,8 @@ public enum SIWCAPITranslationFailure: String {
 public enum SIWCDeletionEntrySource: Int { case messageDeleteMenu = 1 }
 
 public enum SIWCDiagnosticEvent: String {
+    case providerImportPreview, providerImportSaved, providerImportRejected
+    case importedModelsStart, importedModelsParsed, importedRefreshStart, importedRefreshSaved, importedOperationFailed
     case walletBalanceUnknown, walletBalanceLoading, walletBalanceAvailable, walletBalanceStale
     case accountDisconnected, accountIdentityOnly, accountPlanPermission, accountReadFailed
     case authorizationStart, authorizationReady, authorizationBrowserPresented

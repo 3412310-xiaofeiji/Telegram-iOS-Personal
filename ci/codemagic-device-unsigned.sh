@@ -34,24 +34,31 @@ ensure_reviewed_ancestor(base)
 changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
 reviewed = {
     '.gitmodules': '40c628d6cf83557c40687c61aa501e23733862103c2f946a6f1f0c92ce584f8a',
-    'CURRENT-CHAT-SAFETY-AUDIT.md': 'afbb5bd623001157590b7c48b9df2d318354359cf353e774add01e1ca6ca0924',
+    'CURRENT-CHAT-SAFETY-AUDIT.md': '9409473ea545d20a5e09742efe5914a62250bb4a7a03f12ba599a18436ffa5d5',
     'PersonalChatGPTTranslation/BUILD': '0a20123f51724d4f68b264e9f909061786b47e342c6e696150fa62f9cb2f2599',
     'PersonalChatGPTTranslation/INTEGRATION.md': 'b72fea4066611a12a903a1e0b8ac45fe145227f2972bdd2206a063c49c10d768',
     'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Authorization.swift': '8c795adfc80ade22d04089bb49f9079917276b63acc4beba85d77b8bc77be795',
     'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/ChatGPTSignInController.swift': 'a2ced06a2722e37cda4cb7a0501bbee5305d0984c71e5500c59610557a672be9',
-    'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Diagnostics.swift': '0671e20ae643c43ee5d9490a4fef203c97b60a5bd761adef8e401805d05fd1f8',
+    'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Diagnostics.swift': '6f5e6ea69feeaaaa3f636581a6592379a3d0f4b28e992ffeee5781851e05209a',
     'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Presentation.swift': 'a1539176b109064866fd5caea264a1c55b104f54de244a377306c34bf9298c81',
     'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Primitives.swift': '2b2bac16650b288e48d1bf67bc07a34f42c01d69a3e76954667716f38526b28b',
-    'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Translation.swift': '243b5e39d7f4fcc7483f49530d38cab642e5684a427d9c1fcc3485b7c9cb2c4e',
+    'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Translation.swift': 'd22659fe8504fac22f4fb79710bc57ee4b203b2254e7e6db5e3eeba098532b73',
     'PersonalChatGPTTranslation/Tests/ChatGPTTranslationTests/CatalogTransportTests.swift': '044ac585944c8a45d1e8e4e55231758fb8791ab857a8b4eb0a4f905a7e6d9bc7',
     'PersonalChatGPTTranslation/Tests/ChatGPTTranslationTests/DiagnosticTests.swift': 'b863099eaea2a835f16feefbdf972f1f3ff745a94bd5f45c647f7dd4125b6611',
     'PersonalChatGPTTranslation/Tests/ChatGPTTranslationTests/IntegrationSecurityTests.swift': '21269de86a9c474f0e2457385e8a693206680f463f23272857409c5e555c7e9f',
     'PersonalChatGPTTranslation/Tests/ChatGPTTranslationTests/ModelsPolicyTests.swift': '0875fdd80c345f1b8587d3cfdc08c596e4fd491cbedccefcfd18872e3c1dfd10',
-    'PersonalTranslation/BUILD': '3b131905d6f58185521d46c6fb226185480996edcd84ae5e3bb145fd4d0c09a3',
-    'PersonalTranslation/Package.swift': 'e0a9b5d2a37b329fec60bf1442e2186511223c348a8d4b8ecf953f0a85b66014',
+    'PersonalTranslation/BUILD': 'b87c06b88d1aa9ad77ecb0370a04c040fc66cbda40fc13ec249a47724b05f0d9',
+    'PersonalTranslation/IMPORT-PROTOCOL-REVIEW.md': '3693492b668afdb1b001a53aeece1dafa73b1217875393a6a5216fc761215d3e',
+    'PersonalTranslation/Package.swift': '81ac0024ccc9e74e7a52c21cc6450f8a341ddc678c9c9f55552f2310a324cbaa',
     'PersonalTranslation/README.md': '009d1b951d40075af2c7864da3f357d9f63ce72e488cd33bcf1e4bbad1478b7e',
-    'PersonalTranslation/Sources/ManualAITranslation/Presentation.swift': '8c5c0a96191f32fb620c99d128a59a48e097ceb3e60de53d5b10bdd01025ce3f',
-    'PersonalTranslation/Sources/ManualAITranslation/Translation.swift': '3b4604ea32cac3c5eba63b5464dc97d5f99c01ed1dbba2ddc21446b1fb825725',
+    'PersonalTranslation/Sources/ManualAITranslation/BoundedKelivoZIP.swift': 'd4feb4e09b9f1b1a1c6e36d1fbd56fc42b8e2b12546b288940fe440310e45854',
+    'PersonalTranslation/Sources/ManualAITranslation/CodexImportedClient.swift': '4dc2226eeface8e5f28838bb9f6c550ad02fb7fea1e2ebc172ca8807d81c3d78',
+    'PersonalTranslation/Sources/ManualAITranslation/ImportedProvidersView.swift': 'f1ba931668965a8fabf9370f688b70af78b015c025061299ab5951fc08b7bda9',
+    'PersonalTranslation/Sources/ManualAITranslation/Presentation.swift': '1359bd04037a6804f95cedb1aa1755ed87b87ce0a185b252d994ad1bf10410f5',
+    'PersonalTranslation/Sources/ManualAITranslation/ProviderImport.swift': '7bbe2694d779728934a6541d03e763d2d16102bfb012c9cf6bb53b5c32ce49ea',
+    'PersonalTranslation/Sources/ManualAITranslation/Translation.swift': '4b3679ab926d9fe82d42b56425799f1fae13531bf7ca98a2423fa9cbbeb6301d',
+    'PersonalTranslation/Tests/ManualAITranslationTests/ProviderImportTests.swift': 'e2adb58c629050564d8e50e34ab8aebdf5c121fd3348482dde89a42107f9067f',
+    'PersonalTranslation/Tests/ManualAITranslationTests/SyntheticImportFixtures.swift': '4288a4d46cb85a33062f706d5b2bcba8ef4842698865e9dbd49b3b3ce7dbcf65',
     'PersonalTranslation/Tests/ManualAITranslationTests/TranslationTests.swift': 'e082e8c87fff4f8e0f2314a87fb079faa5d52fb8fd1fb3e194ce9fa2d135fb0a',
     'Tests/ChatGPTDiagnostics/test_diagnostics.py': '25ec5a62a93ad9aa89fe6bf267afc16878aafff57690ad5df0ae09c0919a2032',
     'Tests/ChatGPTIntegration/test_integration.py': '981125f52eb6f1972735bb99293bfed89e936a6c3bda1efb00bda48e18517ff5',
@@ -61,6 +68,7 @@ reviewed = {
     'Tests/GroupOwnDeletePolicy/test_ui_compile_contract.py': '55783758a5c911cedc42e6d418f0a804cf84715edeb282d39c0b7867ea4e8d9a',
     'Tests/HorizonStartup/test_source.py': '08e22cb28fa9720df30b0e64e0b11029818d143c79ce2548d80b7de94be1b47d',
     'Tests/HorizonTransfer/policy_tests.swift': '1ee01aa723570f58b760bfce177216e91de1d0d05c3b960154ae2021acf3818c',
+    'Tests/ProviderImport/test_provider_import.py': '76351f71e7a398b9f501ad3b16287b2e07726a0afe8225e294a69f0f6f82c45e',
     'Tests/XiaofeijiSettings/test_settings.py': '7b1216a8e95eeb9253d0876a4de7bf9dda364fff1b8e2c269cbd5f2dd6d20cf0',
     'submodules/SettingsUI/Sources/Language Selection/LocalizationListControllerNode.swift': 'b9e9c18e4ed19b0b3148fd7fc588cb0818db1430237dcc3217cfe28a7cf071d8',
     'submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift': 'e345e5b25713d0bcecf7fd5d7ba9839ac2fb8ec2a4fa73dbeb14d2274d19bcf4',
@@ -150,6 +158,7 @@ python3 Tests/XiaofeijiSettings/test_settings.py
 python3 Tests/ChatGPTIntegration/test_integration.py
 python3 Tests/ChatGPTDiagnostics/test_diagnostics.py
 python3 Tests/ChatGPTModelsRepair/test_models_repair.py
+python3 Tests/ProviderImport/test_provider_import.py
 python3 Tests/GroupOwnDeletePolicy/test_current_chat_scope.py
 (cd PersonalTranslation && swift test --parallel && xcodebuild -scheme ManualAITranslation -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/ManualAITranslationDerived" CODE_SIGNING_ALLOWED=NO build)
 sh PersonalChatGPTTranslation/verify-on-macos.sh

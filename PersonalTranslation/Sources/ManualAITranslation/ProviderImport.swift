@@ -1,0 +1,194 @@
+import Foundation
+import Combine
+import Security
+import ChatGPTTranslation
+
+public enum ImportFailure: Error { case archive, schema, unsupported, storage }
+public enum ImportedProtocol: String, Codable { case chatCompletions, responses, codex }
+public enum ImportSkip: String, CaseIterable {
+    case nativeProtocol = "原生协议未实现（Anthropic / Gemini / Vertex）"
+    case unknownOAuth = "未知或未支持的 OAuth，未当作 Codex"
+    case customRouting = "自定义头、请求体、代理或多密钥配置暂不支持"
+    case invalidEndpoint = "地址、凭据或字段结构不受支持"
+    case disabled = "供应商已停用"
+}
+public struct ImportedProvider: Codable, Identifiable, Equatable {
+    public let id: String
+    public let name: String
+    public let endpoint: String
+    public let wire: ImportedProtocol
+    public var models: [String]
+    public var selectedModel: String
+}
+// Credentials never enter UserDefaults, preview text or Codable provider metadata.
+struct ImportedSecret: Codable {
+    var access: String
+    var refresh: String?
+    var account: String?
+}
+struct PendingProvider {
+    let metadata: ImportedProvider
+    let secret: ImportedSecret
+}
+struct ImportPreview {
+    var providers: [PendingProvider] = []
+    var skipped: [ImportSkip: Int] = [:]
+    var modelCount: Int { providers.reduce(0) { $0 + $1.metadata.models.count } }
+}
+
+enum ProviderImport {
+    static let codexBase = "https://chatgpt.com/backend-api/codex"
+    static func printable(_ s: String, maximum: Int = 32768) -> Bool {
+        !s.isEmpty && s.utf8.count <= maximum && s.unicodeScalars.allSatisfy { (33...126).contains($0.value) }
+    }
+    static func model(_ s: String) -> Bool { printable(s, maximum: 128) }
+    static func parse(_ data: Data, zip: Bool) throws -> ImportPreview {
+        guard data.count <= BoundedKelivoZIP.maximum else { throw ImportFailure.schema }
+        if zip {
+            let files = try BoundedKelivoZIP.files(data)
+            guard let manifest = files["manifest.json"],
+                  (try JSONSerialization.jsonObject(with: manifest)) is [String: Any],
+                  let settings = files["settings.json"],
+                  let root = try JSONSerialization.jsonObject(with: settings) as? [String: Any],
+                  let encoded = root["provider_configs_v1"] as? String,
+                  let bytes = encoded.data(using: .utf8), bytes.count <= BoundedKelivoZIP.maximum,
+                  let configs = try JSONSerialization.jsonObject(with: bytes) as? [String: Any], configs.count <= 64
+            else { throw ImportFailure.schema }
+            var preview = ImportPreview()
+            // Honor ordering only when it is a bounded list of provider IDs; never use names as credential keys.
+            var order = root["providers_order_v1"] as? [String] ?? []
+            if let encodedOrder = root["providers_order_v1"] as? String,
+               let orderData = encodedOrder.data(using: .utf8),
+               let decoded = try? JSONSerialization.jsonObject(with: orderData) as? [String] { order = decoded }
+            guard order.count <= 64 else { throw ImportFailure.schema }
+            var seen = Set<String>()
+            for id in order + configs.keys.sorted() where seen.insert(id).inserted {
+                guard let raw = configs[id] as? [String: Any] else { throw ImportFailure.schema }
+                do { preview.providers.append(try kelivo(raw, ordinal: preview.providers.count+1)) }
+                catch let reason as ImportSkipError { preview.skipped[reason.reason, default: 0] += 1 }
+            }
+            return preview
+        }
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw ImportFailure.schema }
+        let mode = root["auth_mode"] as? String
+        if mode == "apikey" || (mode == nil && root["tokens"] == nil && root["OPENAI_API_KEY"] is String) {
+            guard let key = root["OPENAI_API_KEY"] as? String, printable(key, maximum: 4096) else { throw ImportFailure.schema }
+            return ImportPreview(providers: [pending(name: "OpenAI API（导入）", endpoint: "https://api.openai.com/v1/chat/completions", wire: .chatCompletions, models: [], secret: ImportedSecret(access: key))])
+        }
+        guard mode == nil || mode == "chatgpt", let tokens = root["tokens"] as? [String: Any],
+              let access = tokens["access_token"] as? String, printable(access),
+              let refresh = tokens["refresh_token"] as? String, printable(refresh),
+              let account = tokens["account_id"] as? String, printable(account, maximum: 256),
+              let idToken = tokens["id_token"] as? String, printable(idToken) else { throw ImportFailure.unsupported }
+        if let provenance = tokens["oauth_provenance"] as? [String: Any] {
+            guard provenance["issuer"] as? String == "https://auth.openai.com",
+                  provenance["client_id"] as? String == CodexImportedClient.clientID else { throw ImportFailure.unsupported }
+        }
+        return ImportPreview(providers: [pending(name: "Codex 官方授权（导入）", endpoint: codexBase, wire: .codex, models: [], secret: ImportedSecret(access: access, refresh: refresh, account: account))])
+    }
+    private struct ImportSkipError: Error { let reason: ImportSkip }
+    private static func reject(_ reason: ImportSkip) throws -> Never { throw ImportSkipError(reason: reason) }
+    private static func pending(name: String, endpoint: String, wire: ImportedProtocol, models: [String], secret: ImportedSecret) -> PendingProvider {
+        PendingProvider(metadata: ImportedProvider(id: UUID().uuidString, name: name, endpoint: endpoint, wire: wire, models: models, selectedModel: models.first ?? ""), secret: secret)
+    }
+    private static func kelivo(_ raw: [String: Any], ordinal: Int) throws -> PendingProvider {
+        if raw["enabled"] as? Bool == false { try reject(.disabled) }
+        guard let type = raw["providerType"] as? String else { try reject(.invalidEndpoint) }
+        let oauth = raw["oauthProvider"] as? String ?? ""
+        if !oauth.isEmpty && oauth != "chatgpt" { try reject(.unknownOAuth) }
+        if type != "openai" { try reject(.nativeProtocol) }
+        func nonempty(_ key: String) -> Bool {
+            guard let v = raw[key], !(v is NSNull) else { return false }
+            if let s = v as? String { return !s.isEmpty }
+            if let a = v as? [Any] { return !a.isEmpty }
+            if let d = v as? [String: Any] { return !d.isEmpty }
+            return true
+        }
+        if raw["proxyEnabled"] as? Bool == true || raw["multiKeyEnabled"] as? Bool == true ||
+            raw["vertexAI"] as? Bool == true || nonempty("customHeaders") || nonempty("customBody") ||
+            nonempty("apiKeys") || nonempty("serviceAccountJson") { try reject(.customRouting) }
+        guard let base = raw["baseUrl"] as? String,
+              let inputModels = raw["models"] as? [String], inputModels.count <= 1024,
+              inputModels.allSatisfy(model),
+              let disabled = raw["disabledModels"] as? [String], disabled.count <= 1024 else { try reject(.invalidEndpoint) }
+        let disabledSet = Set(disabled)
+        var seen = Set<String>()
+        let models = inputModels.filter { !disabledSet.contains($0) && seen.insert($0).inserted }
+        // Imported labels/model presentation overrides may contain identity-like text: use a generated local label.
+        if oauth == "chatgpt" {
+            guard base == codexBase || base == codexBase+"/",
+                  let credentials = raw["oauthCredentials"] as? [String: Any],
+                  credentials["requiresLogin"] as? Bool != true,
+                  let access = credentials["accessToken"] as? String, printable(access),
+                  let refresh = credentials["refreshToken"] as? String, printable(refresh),
+                  let account = credentials["accountId"] as? String, printable(account, maximum: 256)
+            else { try reject(.invalidEndpoint) }
+            return pending(name: "供应商 \(ordinal) · Codex", endpoint: codexBase, wire: .codex, models: models,
+                           secret: ImportedSecret(access: access, refresh: refresh, account: account))
+        }
+        // An unlabelled OAuth credential is not an API key and must not be guessed.
+        if nonempty("oauthCredentials") { try reject(.unknownOAuth) }
+        guard let key = raw["apiKey"] as? String, printable(key, maximum: 4096) else { try reject(.invalidEndpoint) }
+        let responseAPI = raw["useResponseApi"] as? Bool == true
+        let chatPath = (raw["chatPath"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "/chat/completions"
+        guard chatPath == "/chat/completions" || chatPath == "/responses" else { try reject(.customRouting) }
+        // Kelivo's useResponseApi chooses Responses independently of the stored chatPath.
+        let path = responseAPI ? "/responses" : chatPath
+        guard responseAPI || path == "/chat/completions" else { try reject(.customRouting) }
+        let config: ProviderConfiguration
+        do { config = try ProviderConfiguration(endpoint: base, model: "import-validation", targetLanguage: "简体中文", isBaseURL: true) }
+        catch { try reject(.invalidEndpoint) }
+        var endpoint = config.endpoint
+        if responseAPI { endpoint.deleteLastPathComponent(); endpoint.deleteLastPathComponent(); endpoint.appendPathComponent("responses") }
+        // Never send generic keys to the ChatGPT/Codex host.
+        guard endpoint.host?.lowercased() != "chatgpt.com", endpoint.host?.lowercased() != "auth.openai.com" else { try reject(.invalidEndpoint) }
+        return pending(name: "供应商 \(ordinal) · OpenAI兼容", endpoint: endpoint.absoluteString,
+                       wire: responseAPI ? .responses : .chatCompletions, models: models, secret: ImportedSecret(access: key))
+    }
+}
+
+// One Keychain record per random provider ID AND exact endpoint. No cloud sync, no secret in list metadata.
+enum ImportedVault {
+    static func item(_ p: ImportedProvider) -> TranslationKeychain {
+        TranslationKeychain(service: "org.personal.imported-provider."+p.id, endpoint: URL(string: p.endpoint), maximumBytes: 131072)
+    }
+    static func read(_ p: ImportedProvider) throws -> ImportedSecret {
+        guard let encoded = try item(p).read(), let data = Data(base64Encoded: encoded) else { throw ImportFailure.storage }
+        return try JSONDecoder().decode(ImportedSecret.self, from: data)
+    }
+    static func save(_ secret: ImportedSecret, provider: ImportedProvider) throws {
+        try item(provider).save(JSONEncoder().encode(secret).base64EncodedString())
+    }
+}
+
+@MainActor final class ImportedProviderStore: ObservableObject {
+    @Published private(set) var providers: [ImportedProvider] = []
+    static let key = "personalAI.importedProviders.v1"
+    init() { reload() }
+    func reload() {
+        providers = []
+        if let data = UserDefaults.standard.data(forKey: Self.key), data.count <= 524288,
+           let saved = try? JSONDecoder().decode([ImportedProvider].self, from: data), saved.count <= 64 { providers = saved }
+    }
+    func accept(_ preview: ImportPreview) throws {
+        let combined = providers + preview.providers.map(\.metadata)
+        guard combined.count <= 64, combined.reduce(0, { $0 + $1.models.count }) <= 2048,
+              try JSONEncoder().encode(combined).count <= 524288 else { throw ImportFailure.storage }
+        var saved: [ImportedProvider] = []
+        do {
+            for entry in preview.providers { try ImportedVault.save(entry.secret, provider: entry.metadata); saved.append(entry.metadata) }
+        } catch {
+            for entry in saved { try? ImportedVault.item(entry).clear() }
+            throw ImportFailure.storage
+        }
+        providers += saved; persist()
+    }
+    func update(_ provider: ImportedProvider) {
+        guard let i = providers.firstIndex(where: { $0.id == provider.id }) else { return }
+        providers[i] = provider; persist()
+    }
+    func remove(_ provider: ImportedProvider) throws {
+        try ImportedVault.item(provider).clear(); providers.removeAll { $0.id == provider.id }; persist()
+    }
+    private func persist() { if let data = try? JSONEncoder().encode(providers) { UserDefaults.standard.set(data, forKey: Self.key) } }
+}
