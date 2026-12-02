@@ -9,7 +9,7 @@ on:
       build_number:
         description: Monotonically increasing build number (18 or greater)
         required: true
-        default: '18'
+        default: '19'
         type: string
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
           python3 - <<'PY'
           import os,re
           assert re.fullmatch(r'[0-9a-f]{40}',os.environ['SOURCE_SHA'])
-          assert os.environ['SOURCE_SHA']=='c133a5b633754c5ecb09cf0b993f83635c68c140', 'Unreviewed source requires workflow pin review'
+          assert os.environ['SOURCE_SHA']=='1b7337e9fea154bdcb0bf7c1978e8aa70a6d1991', 'Unreviewed source requires workflow pin review'
           assert re.fullmatch(r'[1-9][0-9]*',os.environ['BUILD_NUMBER'])
           assert 18<=int(os.environ['BUILD_NUMBER'])<2147483647
           PY
