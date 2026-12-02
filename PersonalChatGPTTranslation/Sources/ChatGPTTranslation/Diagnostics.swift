@@ -14,10 +14,16 @@ public enum SIWCAPITranslationFailure: String {
     case cancelled, blocked, consent, missingKey = "missing_key", unauthorized, rateLimited = "rate_limited", tooLarge = "too_large", schema, networkOrConfiguration = "network_or_configuration"
 }
 
+public enum SIWCProviderImportFailure: String, Error {
+    case selection, read, size, archive, schema, unsupported, storage
+}
+
 public enum SIWCDeletionEntrySource: Int { case messageDeleteMenu = 1 }
 
 public enum SIWCDiagnosticEvent: String {
-    case providerImportPreview, providerImportSaved, providerImportRejected
+    case providerImportPickerPresented, providerImportSelected, providerImportCancelled
+    case providerImportReadStart, providerImportReadSucceeded, providerImportParseStart, providerImportCopyCleanupFailed
+    case providerImportPreview, providerImportSaved, providerImportSaveFailed, providerImportRejected
     case importedModelsStart, importedModelsParsed, importedRefreshStart, importedRefreshSaved, importedOperationFailed
     case walletBalanceUnknown, walletBalanceLoading, walletBalanceAvailable, walletBalanceStale
     case accountDisconnected, accountIdentityOnly, accountPlanPermission, accountReadFailed
@@ -57,7 +63,7 @@ public final class SIWCDiagnostics {
                        metadata: SIWCResponseMetadata? = nil, pages: Int? = nil, chatType: Int? = nil, deleteMode: Int? = nil,
                        excluded: Int? = nil, examined: Int? = nil,
                        excludedAuthor: Int? = nil, excludedIncoming: Int? = nil, excludedSpecial: Int? = nil,
-                       entrySource: SIWCDeletionEntrySource? = nil, apiFailure: SIWCAPITranslationFailure? = nil, walletFailure: SIWCWalletFailure? = nil) {
+                       entrySource: SIWCDeletionEntrySource? = nil, apiFailure: SIWCAPITranslationFailure? = nil, walletFailure: SIWCWalletFailure? = nil, importFailure: SIWCProviderImportFailure? = nil) {
         // No arbitrary error string, domain, userInfo or server message is ever formatted.
         let time = ISO8601DateFormatter().string(from: Date())
         var fields = [time, event.rawValue]
@@ -96,7 +102,8 @@ public final class SIWCDiagnostics {
         sequence += 1
         if let apiFailure { fields.append("api_error=\(apiFailure.rawValue)") }
         if let walletFailure { fields.append("wallet_error=\(walletFailure.rawValue)") }
-        let important = error != nil || apiFailure != nil || walletFailure != nil || event.rawValue.hasPrefix("groupFailure")
+        if let importFailure { fields.append("import_error=\(importFailure.rawValue)") }
+        let important = error != nil || apiFailure != nil || walletFailure != nil || importFailure != nil || event.rawValue.hasPrefix("groupFailure")
         fields.append("level=\(important ? "error" : (event == .groupWaiting ? "warning" : "info"))")
         let row = "\(sequence) " + fields.joined(separator: " ")
         rows.append(row)

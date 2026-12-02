@@ -26,11 +26,20 @@ class ProviderImportSourceTests(unittest.TestCase):
    self.assertIn(pin,p)
  def test_files_preview_confirmation_and_multiple_persisted_models(self):
   s=(S/'ImportedProvidersView.swift').read_text()
-  for pin in ['.fileImporter(', 'securityScoped' if False else 'startAccessingSecurityScopedResource','尚未保存','确认本机保存','store.accept(pending)','ForEach(store.providers)','provider.selectedModel = model','ChatGPTDiagnosticsView','preview = nil']:
+  for pin in ['UIDocumentPickerViewController(forOpeningContentTypes: [.json, .zip], asCopy: true)', 'securityScoped' if False else 'startAccessingSecurityScopedResource','尚未保存','确认本机保存','store.accept(pending)','ForEach(store.providers)','provider.selectedModel = model','ChatGPTDiagnosticsView','preview = nil']:
    self.assertIn(pin,s)
   p=(S/'Presentation.swift').read_text()
   self.assertIn('guard capturedImportedSelection.isEmpty',p)
   self.assertIn('ForEach(imported.providers)',p)
+ def test_native_copy_reader_stage_and_privacy_contract(self):
+  s=(S/'ImportedProvidersView.swift').read_text()
+  for pin in ['NSFileCoordinator(filePresenter: nil)', 'InputStream(url: readableURL)', 'maximum + 1 - bytes.count', 'DispatchQueue.global(qos: .userInitiated)', 'DispatchQueue.main.async', 'generation == importGeneration', 'providerImportPickerPresented', 'providerImportSelected', 'providerImportCancelled', 'providerImportReadStart', 'providerImportReadSucceeded', 'providerImportParseStart', 'removeSandboxImportCopy', 'interactiveDismissDisabled']:
+   self.assertIn(pin,s)
+  for forbidden in ['.mappedIfSafe', '.fileSizeKey', 'localizedDescription', 'print(', 'URLSession']:
+   self.assertNotIn(forbidden,s)
+  t=(R/'PersonalTranslation/Tests/ManualAITranslationTests/ProviderImportTests.swift').read_text()
+  for pin in ['testNativeCopyReaderSyntheticJSONAndZIPWithoutSecurityScope', 'testNativeReaderFailureCategoriesAndBoundedRead', 'not-a-backup.ipa', 'large.zip', 'unknown.json']:
+   self.assertIn(pin,t)
  def test_shared_diagnostics_cross_module_visibility(self):
   s=(R/'PersonalChatGPTTranslation/Sources/ChatGPTTranslation/Presentation.swift').read_text()
   self.assertIn('public struct ChatGPTDiagnosticsView: View',s)

@@ -305,6 +305,15 @@ public actor ChatGPTAuthorization {
         guard status == 200 else { throw SIWCError.http(status) }
         return data
     }
+    // Explicit user-only cleanup for the retired experimental UI. No network or credential read.
+    public func clearRetiredLocalCredential() throws {
+        guard !signingOut else { throw SIWCError.busy }
+        generation = UUID(); cancelAuthorization()
+        refresh?.task.cancel(); refresh = nil
+        requests.values.forEach { $0.cancel() }; requests.removeAll()
+        try storage.remove(prefix + "credential"); credentialStorageFailed = false
+    }
+
     // Returns false when remote revocation could not be confirmed; always clears local tokens.
     // Present that distinction to the user and link to ChatGPT Settings to disconnect remotely.
     public func signOut() async throws -> Bool {

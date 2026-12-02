@@ -2,6 +2,8 @@
 """Settings integration and real wallet display regressions; no account/network access."""
 from pathlib import Path
 import hashlib
+import json
+import struct
 import shutil
 import subprocess
 import tempfile
@@ -12,6 +14,21 @@ items = read('submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/P
 actions = read('submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift')
 assert 'text: "小飞机"' in items and 'interaction.openSettings(.xiaofeiji)' in items
 assert 'if HorizonTransferPolicy.isSupported {' in items
+assert 'text: "小飞机", icon: renderSettingsIcon(name: "Settings/XiaofeijiCat")' in items
+assert 'text: presentationData.strings.Settings_Appearance, icon: PresentationResourcesSettings.appearance' in items
+asset = root / 'submodules/TelegramUI/Images.xcassets/Settings/XiaofeijiCat.imageset'
+contents = json.loads((asset / 'Contents.json').read_text())
+assert contents['properties']['template-rendering-intent'] == 'original'
+for entry in contents['images']:
+    scale = int(entry['scale'][0])
+    data = (asset / entry['filename']).read_bytes()
+    assert data[:8] == b'\x89PNG\r\n\x1a\n'
+    assert struct.unpack('>II', data[16:24]) == (30 * scale, 30 * scale)
+assert {entry['scale'] for entry in contents['images']} == {'2x', '3x'}
+svg = read('Resources/Artwork/XiaofeijiCat.svg')
+assert 'Original Xiaofeiji settings-row artwork' in svg and 'viewBox="0 0 30 30"' in svg
+assert 'rx="8"' in svg
+assert 'Images.xcassets/**' in read('submodules/TelegramUI/BUILD')
 assert 'push(xiaofeijiSettingsController(context: self.context))' in actions
 assert 'ItemListController(context: context, state: signal)' in page
 assert 'ItemListCheckboxItem(' in page and 'ItemListSwitchItem(' in page

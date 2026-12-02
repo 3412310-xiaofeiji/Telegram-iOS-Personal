@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 30 30">
+  <!-- Original Xiaofeiji settings-row artwork, 2026. Not an application icon.
+       Warm opaque colors are intentionally legible on both light and dark settings. -->
+  <rect width="30" height="30" rx="8" fill="#ee906b"/>
+  <path d="M6 14 L6 6 Q6 5 7.3 5.8 L12 9 Q15 8 18 9 L22.7 5.8 Q24 5 24 6 L24 14 Z" fill="#fff1d8"/>
+  <path d="M7.8 11 L7.8 7.8 L11 10 Z M19 10 L22.2 7.8 L22.2 11 Z" fill="#f2b8a4"/>
+  <ellipse cx="15" cy="17" rx="10" ry="8.5" fill="#fff1d8"/>
+  <path d="M13 8.8 L13.8 12 M15 8.5 L15 12.5 M17 8.8 L16.2 12" fill="none" stroke="#e3ad72" stroke-width="1.1" stroke-linecap="round"/>
+  <ellipse cx="8.8" cy="19" rx="2" ry="1.2" fill="#f5bbaf"/>
+  <ellipse cx="21.2" cy="19" rx="2" ry="1.2" fill="#f5bbaf"/>
+  <path d="M9.3 16.5 Q10.5 15.2 11.7 16.5 M18.3 16.5 Q19.5 15.2 20.7 16.5" fill="none" stroke="#644b42" stroke-width="1.2" stroke-linecap="round"/>
+  <path d="M13.7 18.1 Q15 17.5 16.3 18.1 L15 19.3 Z" fill="#c97970"/>
+  <path d="M15 19.3 L15 20 Q13.8 21.5 12.8 20 M15 20 Q16.2 21.5 17.2 20" fill="none" stroke="#644b42" stroke-width=".8" stroke-linecap="round"/>
+  <path d="M5.7 17.5 L8 18 M5.7 20 L8 19.7 M22 18 L24.3 17.5 M22 19.7 L24.3 20" fill="none" stroke="#ad815f" stroke-width=".6" stroke-linecap="round"/>
+</svg>

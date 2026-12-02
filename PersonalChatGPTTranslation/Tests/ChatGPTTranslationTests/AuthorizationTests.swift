@@ -3,6 +3,17 @@ import CryptoKit
 @testable import ChatGPTTranslation
 
 final class AuthorizationTests: SIWCTestCase {
+    func testRetiredLocalCleanupDoesNotReadOrRevokeOverNetwork() async throws {
+        let storage = MemoryStorage(); try seeded(storage)
+        try storage.write(Data("synthetic-imported-key".utf8), account: "synthetic.imported.credential")
+        let auth = ChatGPTAuthorization(transport: MockTransport { _ in
+            XCTFail("Local cleanup must never send a request"); return (Data(), 500)
+        }, storage: storage)
+        try await auth.clearRetiredLocalCredential()
+        XCTAssertNil(try storage.read("connection.primary.credential"))
+        XCTAssertEqual(try storage.read("synthetic.imported.credential"), Data("synthetic-imported-key".utf8))
+    }
+
     let redirect = URL(string: "http://127.0.0.1:54321/auth/callback")!
     func testBootstrapFreshValuesStableHostAndCallbackRejections() async throws {
         let storage = MemoryStorage()

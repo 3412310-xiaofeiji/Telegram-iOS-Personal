@@ -262,7 +262,7 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
     }
     // A real top-level settings row, not an Appearance navigation button.
     if HorizonTransferPolicy.isSupported {
-        items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 7, text: "小飞机", icon: PresentationResourcesSettings.appearance, action: {
+        items[.advanced]!.append(PeerInfoScreenDisclosureItem(id: 7, text: "小飞机", icon: renderSettingsIcon(name: "Settings/XiaofeijiCat"), action: {
             interaction.openSettings(.xiaofeiji)
         }))
     }

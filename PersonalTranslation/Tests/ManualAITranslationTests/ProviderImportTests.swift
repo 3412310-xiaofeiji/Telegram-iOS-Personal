@@ -11,6 +11,49 @@ private final class ImportedMock: TranslationTransport {
     }
 }
 final class ProviderImportTests: XCTestCase {
+    #if os(iOS)
+    func testNativeCopyReaderSyntheticJSONAndZIPWithoutSecurityScope() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let auth = directory.appendingPathComponent("SENSITIVE-local-file.JSON")
+        try json(["auth_mode": "apikey", "OPENAI_API_KEY": "synthetic-copy-key"]).write(to: auth)
+        let preview = try ProviderImportFileReader.readPreview(auth).get()
+        XCTAssertEqual(preview.providers.count, 1)
+        XCTAssertEqual(preview.providers[0].secret.access, "synthetic-copy-key")
+        let zip = directory.appendingPathComponent("SENSITIVE-backup.zip")
+        try XCTUnwrap(Data(base64Encoded: SyntheticImportFixtures.good)).write(to: zip)
+        XCTAssertEqual(try ProviderImportFileReader.readPreview(zip).get().providers.count, 3)
+        let diagnostics = ChatGPTServices.authorization.diagnostics.snapshot()
+        for forbidden in ["SENSITIVE-local-file", "SENSITIVE-backup", "synthetic-copy-key", directory.path] {
+            XCTAssertFalse(diagnostics.contains(forbidden))
+        }
+        for stage in ["providerImportReadStart", "providerImportReadSucceeded", "providerImportParseStart"] {
+            XCTAssertTrue(diagnostics.contains(stage))
+        }
+    }
+    func testNativeReaderFailureCategoriesAndBoundedRead() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func failure(_ name: String, _ data: Data?, _ expected: SIWCProviderImportFailure) throws {
+            let url = directory.appendingPathComponent(name)
+            if let data = data { try data.write(to: url) }
+            switch ProviderImportFileReader.readPreview(url) {
+            case .failure(let error): XCTAssertEqual(error, expected)
+            case .success: XCTFail("Must reject the synthetic invalid input")
+            }
+        }
+        try failure("not-a-backup.ipa", Data([1]), .selection)
+        try failure("missing.json", nil, .read)
+        try failure("empty.json", Data(), .size)
+        try failure("large.zip", Data(repeating: 0, count: BoundedKelivoZIP.maximum + 1), .size)
+        try failure("corrupt.zip", Data([1, 2, 3]), .archive)
+        try failure("invalid.json", Data("not JSON".utf8), .schema)
+        try failure("unknown.json", json(["auth_mode": "unknown"]), .unsupported)
+    }
+    #endif
+
     private func json(_ object: Any) throws -> Data { try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) }
     private func provider(_ wire: ImportedProtocol = .codex) -> ImportedProvider {
         ImportedProvider(id: UUID().uuidString, name: "合成供应商", endpoint: wire == .codex ? ProviderImport.codexBase : "https://synthetic.invalid/v1/responses", wire: wire, models: ["synthetic-model"], selectedModel: "synthetic-model")

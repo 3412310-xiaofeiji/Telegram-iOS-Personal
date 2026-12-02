@@ -1,6 +1,12 @@
-# ChatGPTTranslation integration candidate — release gated
+# ChatGPTTranslation shared support — experimental UI retired
 
-## Status
+## Current product state (user-requested removal)
+
+The independent experimental ChatGPT OAuth settings page and message-menu action are removed at the user's explicit request, not because account eligibility was proven invalid. No sign-in, catalog-refresh, translation task or background subscription is installed by that retired UI. `ChatGPTDiagnosticsView` and `ChatGPTTranslationPresentation.diagnosticsController` remain public shared interfaces for API/file import/deletion diagnostics; transport, SSE and the separately imported Codex provider are retained. Existing experimental credentials are not silently erased: diagnostics offers an explicit, confirmed local-only cleanup that neither contacts a server nor removes imported/API credentials.
+
+The material below is historical protocol/recovery context, **not instructions to restore the removed routes**. The old settings/controller view APIs no longer exist. API translation and auth.json/Kelivo import continue through PersonalTranslation.
+
+## Historical status (before retirement)
 
 Implemented experimental user-test integration: SettingsUI has a real official OAuth entry, and TelegramUI's message context menu has a separate ChatGPT翻译 action using real privacy flags. No user account, OAuth registration, secret or paid API was used. Baseline component passed 19 XCTest cases plus Xcode 27.1 simulator compilation in run 46335251619; integration changes require the next regression run and full-app build. This is **not a verified production or physical-device login**.
 

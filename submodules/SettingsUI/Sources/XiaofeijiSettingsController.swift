@@ -70,10 +70,6 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
             Task { @MainActor in
                 context.sharedContext.applicationBindings.presentNativeController(ChatGPTTranslationPresentation.diagnosticsController(additionalReport: horizonDiagnosticReport()))
             }
-        case 33:
-            Task { @MainActor in
-                context.sharedContext.applicationBindings.presentNativeController(ChatGPTTranslationPresentation.settingsController())
-            }
         case 31:
             // ManualTranslationSettingsView is @MainActor. Create and present it on the same
             // explicit main actor used by the neighboring translation settings entries (iOS 15).
@@ -112,8 +108,6 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
             add(30, 3, .header("翻译"))
             add(31, 3, .action("手动 API Key 翻译设置"))
             add(32, 3, .text("手动 API Key 服务可能计费；仅逐次确认后发送。"))
-            add(33, 3, .action("ChatGPT 官方登录与翻译（实验性）"))
-            add(34, 3, .text("逐次确认后发送选中文本；不回退 API Key。"))
         }
         let state = ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text("小飞机"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back))
         let list = ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks, animateChanges: true)

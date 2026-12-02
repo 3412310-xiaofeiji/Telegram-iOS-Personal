@@ -24,7 +24,7 @@ class DiagnosticPrivacyTests(unittest.TestCase):
             self.assertRegex(diagnostics, r'case \.' + case + r'\b')
     def test_settings_explicit_actions_and_stale_model_reset(self):
         source = (SRC / 'Presentation.swift').read_text()
-        for text in ['查看 / 复制 / 导出安全诊断', 'UIPasteboard.general.string = text', '.fileExporter(', '.modelsCancelledBackground', 'models = []; model = ""; enabled = false', 'UIApplication.shared.applicationState == .active']:
+        for text in ['UIPasteboard.general.string = text', '.fileExporter(', 'clearRetiredLocalCredential()', '确认清除旧实验凭据']:
             self.assertIn(text, source)
         self.assertIn('document = SafeDiagnosticDocument(text: text); exporting = true', source)
     def test_auth_cancel_causes_and_http_stages(self):
