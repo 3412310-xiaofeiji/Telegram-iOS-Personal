@@ -266,6 +266,9 @@ command.common_build_args += ['--jobs='+os.environ['HORIZON_BUILD_JOBS'],
 if os.environ['HORIZON_RESOURCE_PROFILE']=='github-standard':
     command.common_debug_args = ['--@build_bazel_rules_swift//swift:copt="-j"',
         '--@build_bazel_rules_swift//swift:copt="1"']
+    # set_configuration copies the driver options, so refresh after setting -j1.
+    command.set_configuration('debug_arm64' if mode.startswith('device-') else 'debug_sim_arm64')
+    assert command.configuration_args[-2:] == command.common_debug_args, 'Swift concurrency options were not applied'
     original_startup_args = command.get_startup_bazel_arguments
     command.get_startup_bazel_arguments = lambda: original_startup_args() + ['--host_jvm_args=-Xmx2048m']
 if mode.startswith('device-'):
