@@ -25,7 +25,6 @@ import TelegramNotices
 import ReactionListContextMenuContent
 import TelegramUIPreferences
 import TranslateUI
-import ManualAITranslation
 import DebugSettingsUI
 import ChatPresentationInterfaceState
 import Pasteboard
@@ -42,6 +41,7 @@ import AdsInfoScreen
 import AdsReportScreen
 import WalletContext
 import WalletSendScreen
+import ManualAITranslation
  
 private struct MessageContextMenuData {
     let starStatus: Bool?
@@ -1463,22 +1463,27 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     }
                 }
                 
-                let aiSelection = TranslationSelection(
-                    text: messageText,
+                // Separate user action only; the native Translate action below is unchanged.
+                // Block service/verification sources and forwarded service notices before any external UI/request.
+                let sensitiveAIService = message.id.peerId.isTelegramNotifications || message.id.peerId.isVerificationCodes
+                    || (message.author.map { isServicePeer($0) } ?? false)
+                    || (message.forwardInfo?.author.map { isServicePeer($0) } ?? false)
+                    || (message.forwardInfo?.source.map { isServicePeer($0) } ?? false)
+                    || message.media.contains(where: { $0 is TelegramMediaAction || $0 is TelegramMediaExpiredContent })
+                let aiSelection = TranslationSelection(text: messageText,
                     isSecretChat: message.id.peerId.namespace == Namespaces.Peer.SecretChat,
                     isProtected: isCopyProtected,
-                    isEphemeral: message.containsSecretMedia || message.minAutoremoveOrClearTimeout != nil || isExpired
-                )
-                if (try? aiSelection.validate()) != nil {
+                    isEphemeral: message.containsSecretMedia || message.minAutoremoveOrClearTimeout != nil || isExpired,
+                    isSensitiveServiceMessage: sensitiveAIService)
+                if HorizonTransferPolicy.isSupported && (try? aiSelection.validate()) != nil {
                     actions.append(.action(ContextMenuActionItem(text: "AI 翻译", icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
                     }, action: { menu, completion in
-                        guard let menu = menu else { completion(.default); return }
+                        guard let menu else { completion(.default); return }
                         menu.dismiss(completion: {
                             DispatchQueue.main.async {
                                 guard let presenter = interfaceInteraction.chatController(),
-                                      let controller = ManualTranslationPresentation.controller(for: aiSelection) else { return }
-                                // UIKit sheet, not a background translation or Telegram API call.
+                                      let controller = AssistantTranslationPresentation.controller(for: aiSelection) else { return }
                                 presenter.present(controller, animated: true, completion: nil)
                             }
                         })

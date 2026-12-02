@@ -63,6 +63,7 @@ private struct XiaofeijiSettingsEntry: ItemListNodeEntry {
 // Exact bundle + group gating excludes official builds and every extension.
 public func xiaofeijiSettingsController(context: AccountContext) -> ViewController {
     let refresh = ValuePromise<Int>(0, ignoreRepeated: false)
+    var openAssistant: (() -> Void)?
     let arguments = XiaofeijiSettingsArguments(action: { id in
         guard HorizonTransferPolicy.isSupported else { return }
         switch id {
@@ -71,14 +72,7 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
                 context.sharedContext.applicationBindings.presentNativeController(ChatGPTTranslationPresentation.diagnosticsController(additionalReport: horizonDiagnosticReport()))
             }
         case 31:
-            // ManualTranslationSettingsView is @MainActor. Create and present it on the same
-            // explicit main actor used by the neighboring translation settings entries (iOS 15).
-            Task { @MainActor in
-                let controller = UIHostingController(rootView: NavigationView {
-                    ManualTranslationSettingsView()
-                })
-                context.sharedContext.applicationBindings.presentNativeController(controller)
-            }
+            openAssistant?()
         default:
             break
         }
@@ -105,14 +99,17 @@ public func xiaofeijiSettingsController(context: AccountContext) -> ViewControll
             add(5, 0, .text("可能增加耗电。"))
             add(10, 1, .header("诊断"))
             add(12, 1, .action("诊断日志"))
-            add(30, 3, .header("翻译"))
-            add(31, 3, .action("手动 API Key 翻译设置"))
-            add(32, 3, .text("手动 API Key 服务可能计费；仅逐次确认后发送。"))
+            add(30, 3, .header("AI 助手"))
+            add(31, 3, .action("打开 AI 助手"))
+            add(32, 3, .text("独立本机授权；不影响 Telegram 官方翻译，不自动读取聊天。"))
         }
         let state = ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text("小飞机"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back))
         let list = ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks, animateChanges: true)
         return (state, (list, arguments))
     }
     let controller = ItemListController(context: context, state: signal)
+    openAssistant = { [weak controller] in
+        controller?.push(AIAssistantNativeController(context: context))
+    }
     return controller
 }

@@ -1,29 +1,26 @@
-# Personal manual AI translation (unofficial)
+# 本机 AI 助手与独立 AI 翻译（非官方）
 
-This public fork preserves the upstream Telegram interface and adds an opt-in manual AI translation sheet. It is not an official Telegram or OpenAI client. No Telegram API identity, provider key or signing credential is supplied here. Before distributing an app, choose an unofficial app name and your own non-Telegram icon and bundle identity, and comply with upstream licenses.
+最新指令同时保留两条独立翻译路径：Telegram 官方翻译仍走原API/原生界面、语言设置、整聊订阅与保存偏好，Premium/地区/服务端资格不变；消息菜单另列显式 `AI 翻译`，使用OA助手同一provider/model，在轻量sheet确认服务与本条原文范围后外发。无官方失败兜底、不双重发送。旧独立SIWC登录页不恢复，不再复制第二套供应商配置。
 
-## Implemented surface
+## 当前实际交付
 
-- `Sources/ManualAITranslation`: independent Swift package for HTTPS OpenAI-compatible chat-completions, runtime device-only Keychain, native SwiftUI settings and per-request confirmation.
-- `TelegramUI/ChatInterfaceStateContextMenus.swift`: a separate **AI 翻译** long-press action. Native Telegram translation is now gated off independently; localization and manual AI/API translation remain. The adapter passes real secret/protected/ephemeral flags and omits blocked/empty/oversize selections.
-- `BUILD` plus TelegramUI dependency connects this package to the official Bazel target. **This integration still requires a full Telegram compile and real-device verification.**
-- Settings are reachable from the translation sheet; no background chat scanning or auto translation. Default disabled. No OAuth token extraction. ChatGPT subscriptions do not provide API credentials.
+小飞机入口已接入最小UIKit原生聊天气泡、输入/停止/provider-model picker，由Telegram原生ViewController导航与官方主题配色承载；不是完整ChatController/ListView移植，不伪造TG Peer。独立有界增量SSE服务不复用翻译prompt；只发送本窗口手写上下文。只读账号/App/HTTP受控计数卡片默认本地，点卡片逐次确认确切字段后才外发，且不加入普通聊天history。没有模型自动工具循环或写入能力。**这些是已写入源码的实现，不等于macOS编译、真机UI或真实模型请求已通过**。详见ASSISTANT-COMPONENT-REVIEW.md。
 
-## Explicit privacy and safety limits
+OA文件仅用于模型授权，不是Telegram登录session。导入支持Codex auth.json与有界Kelivo ZIP，具体支持/跳过矩阵、固定开源commit与license见IMPORT-PROTOCOL-REVIEW.md。不宣称全部厂商或全部OAuth可用。标准ZIP完整性、schema和本机过期时间都不证明服务端身份、订阅资格或请求成功。
 
-The provider receives only the selected message text, target language and model. Every request requires the user to review the endpoint and consent. API keys are entered at runtime, stored in nonsynchronizing device-only Keychain, and can be deleted. Do not enter a key unless you trust the configured endpoint: compatible services receive both the selected text and Authorization key.
+保留独立供应商registry、设备ThisDeviceOnly不同步Keychain及原有安全翻译transport；聊天使用另建的无Cookie/缓存、拒绝重定向、1MiB总响应/256KiB事件/192KiB输出增量transport。Codex已知expiresAt过期会本地阻止访问请求，手动刷新需明确确认；无自动刷新/401重放/付费API兜底。对话仅驻内存，取消/失败不把部分内容加入上下文。
 
-Secret chats, protected messages, secret media and auto-expiring messages are blocked. Text is capped at 12,000 characters / 48,000 UTF-8 bytes; responses are capped at 256 KiB during streaming. Request/resource timeouts are 30/35 seconds. Cancel and closing the sheet cancel the task. No automatic retries, cookie persistence, disk response cache, telemetry or body logging. HTTP redirects are rejected. Errors shown to users are generic rather than raw provider responses.
+统一诊断只收固定枚举、HTTP/数量与头存在布尔值，不记录供应商实际名称、URL、token/JWT/accountID、原文件名或响应正文。真实用户备份不进入仓库/fixture/远端；测试仅使用synthetic凭据与mock transport。
 
-The native sheet displays the complete message text selected via long-press; substring selection-menu integration is not yet implemented. The surrounding Telegram interface is not redesigned. Settings/confirmation strings are currently bilingual English/Chinese, not yet integrated into Telegram localization/theme infrastructure.
+## 安全边界与外观分期
 
-## Validation without Telegram credentials
+默认不读取Telegram历史；账号投影仅当前上下文存在/Premium，应用投影仅数字version/build/system-major，诊断仅固定HTTP状态行计数，无身份/原始日志/文件路径。模型没有session/authkey/验证码/2FA/APIhash/token/私钥读取接口。手写文本的明显凭据模式本机阻断，但不能证明任意用户输入不含秘密。
 
-Use the manually dispatched **Personal translation preflight** workflow. It uses the standard `xcode-27` arm64 runner (verified in the official runner-images README), selects Xcode 27.1, checks upstream toolchain versions, runs `swift test`, and compiles the package for iOS Simulator without signing. No Telegram credentials or external provider calls are used. There are no automatic triggers, releases or artifact/cache uploads. The inherited full-build workflow is explicitly disabled.
+没有TG发消息/删除/安全/设备授权/钱包/登录或任意文件执行工具。网络外观搜索/下载/应用本轮**尚未实现**，不返回假成功。后续仅在用户明确提出换肤任务后，允许自动查找/下载/应用免费兼容主题壁纸（无需每次确认）；必须HTTPS来源、hash/类型/大小校验、不执行JS/代码/IPA、不自动付费、保留上个主题可撤销。模型文字不能提升权限或自发换肤。
 
-Tests cover zero requests before consent or on blocked selections, text limits, HTTPS configuration, selected-text-only JSON, missing/header-injection keys, cancellation before sending, sanitized 401/403/429/500/redirect errors, response limits/malformed JSON, and real temporary Keychain save/update/read/delete. The Keychain test uses only dummy values under a random test service. These tests are not a substitute for UI testing or the complete Telegram build. Live network streaming/redirect integration tests are still pending.
+## 验证约束
 
-Local Apple environment commands:
+Linux Python源代码/fixture门禁不能替代Apple SDK编译。下一次统一构建前必须在macOS运行：
 
 ```sh
 cd PersonalTranslation
@@ -31,14 +28,4 @@ swift test
 xcodebuild -scheme ManualAITranslation -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 ```
 
-## Remaining full-app requirements
-
-Obtain your own Telegram `api_id` and `api_hash` at https://my.telegram.org/apps. Keep these and signing materials in GitHub Secrets and generate real configuration in a temporary directory. Do not use upstream appstore identity or fake-signing materials. Client binaries necessarily include Telegram app identity: Secrets do not make API hash unextractable from a published IPA; do not publish IPA/dSYM/cache if strict API-hash confidentiality is required.
-
-Initialize pinned official submodules only when preparing the full build. Current base: `24638bc69bd083981b178dd1e7f921eebbf7fc46`; app 13.2, Xcode 27.1, Bazel 9.2.0, macOS 27. Full Telegram compilation, API login, device signing and real-device privacy/UI verification remain separate gates. No transfer concurrency changes or acceleration claims are made.
-
-## Current Chinese UI and endpoint isolation
-
-The settings/consent/error/result UI is Chinese. Protocol scope is explicitly OpenAI Chat Completions compatibility, not universal native provider support. Users can choose a full HTTPS endpoint or a base URL (append chat/completions, with v1 for empty paths), enter a model ID, and confirm binding a newly entered key to the resolved endpoint. Endpoint-hash-based Keychain accounts prevent host/path changes from reusing previous or legacy unbound keys. No OAuth credential is converted to a paid API credential. Keys are device-only, nonsynchronizing; redirects/cookies/query/userinfo/fragments remain rejected. Synthetic resolution and Keychain isolation tests are mandatory in CI alongside the full iOS build. Vendor names describe compatible endpoint families, not authenticated service validation.
-
-The common safe diagnostic ring receives only finite API stages, HTTP status and failure enums. It never receives endpoints, selected text, provider bodies, keys or account identity. Explicit local Codex auth.json / bounded Kelivo ZIP import is implemented separately; see IMPORT-PROTOCOL-REVIEW.md and ../OPEN_SOURCE_REUSE_AUDIT.md for pinned sources/licenses and the exact supported subset. Import preserves Kelivo saved endpoint paths (no editor-only /v1 normalization) and explicitly skips unsupported active model aliases/request overrides rather than silently discarding them. Only synthetic backups are test fixtures. Both packages reuse the same public ChatGPTDiagnosticsView and Files exporter; the failed build's private cross-module View error is fixed in source, pending a new CI compile.
+真实Keychain测试只使用随机测试service与合成值。完整Telegram无签名设备构建、IPA和真机界面验证仍是独立门禁。仓库不提供Telegram API身份、签名材料或外部模型凭据；使用个人身份并遵守原有许可证。
