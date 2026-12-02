@@ -10,6 +10,19 @@ export GITHUB_STEP_SUMMARY="$RUNNER_TEMP/BUILD-SUMMARY.md"
 export GITHUB_RUN_NUMBER="${PROJECT_BUILD_NUMBER:?Missing Codemagic project build number}"
 export GITHUB_SHA="$(git rev-parse HEAD)"
 export BUILD_MODE=device-unsigned
+# GitHub standard profile is independently reviewed from measured run 46799339972:
+# xcode-27 arm64, 7 GiB RAM, 45 GiB free. Codemagic defaults remain unchanged.
+export HORIZON_RESOURCE_PROFILE="${HORIZON_RESOURCE_PROFILE:-codemagic}"
+case "$HORIZON_RESOURCE_PROFILE" in
+  codemagic) export HORIZON_BUILD_JOBS=3 ;;
+  github-standard)
+    test "${GITHUB_ACTIONS:-}" = true
+    test "${RUNNER_ENVIRONMENT:-}" = github-hosted
+    test "${RUNNER_ARCH:-}" = ARM64
+    export HORIZON_BUILD_JOBS=1
+    ;;
+  *) echo 'STOP: unknown resource profile'; exit 1 ;;
+esac
 python3 - <<'CM_GATE'
 import json,os,pathlib,platform,shutil,subprocess,sys
 base='19804a6dc2881c17fde01144703fa2a5c2a096b3'
@@ -109,10 +122,17 @@ presence={k:bool(os.environ.get(k)) for k in ('TELEGRAM_API_ID','TELEGRAM_API_HA
 print(json.dumps(dict(source=os.environ['GITHUB_SHA'],base=base,xcode=x,macos=m,ram_gib=ram,cpu=os.cpu_count(),free_gib=free,bazel=v['bazel'].split(':')[0],secret_presence=presence),sort_keys=True),flush=True)
 assert v['xcode']=='27.1' and v['macos']=='27' and v['bazel']=='9.2.0:dd466352a3e4d3581b8898740ee1ff208866ccbe25f8d367c5dcb950219587e6', 'Toolchain lock changed'
 assert x==v['xcode'] and m.split('.')[0]==v['macos'] and platform.machine()=='arm64', 'Toolchain mismatch'
-assert ram>=10 and free>=20, 'Insufficient resources for bounded build'
+profile=os.environ['HORIZON_RESOURCE_PROFILE']
+if profile == 'codemagic':
+    assert ram>=10 and free>=20, 'Insufficient resources for original Codemagic bounded build'
+else:
+    # Budget 3 GiB action scheduling, 2 GiB JVM heap, remaining RAM for OS/tools.
+    # Keep >=30 GiB initial disk and the unchanged >=12 GiB post-dependency gate.
+    assert profile=='github-standard' and ram>=7 and free>=30, 'Insufficient resources for GitHub single-job bounded build'
+assert int(os.environ['GITHUB_RUN_NUMBER'])>=18, 'Build number must not regress below 18' 
 if not all(presence.values()):
     raise SystemExit('STOP: add TELEGRAM_API_ID and TELEGRAM_API_HASH as Secret variables in Codemagic telegram_build group; no placeholder or credential extraction permitted')
-print('FULL BUILD GATE PASS: device-unsigned, jobs=3, memory=HOST_RAM*.65; no signing/deployment',flush=True)
+print('FULL BUILD GATE PASS: device-unsigned; profile='+profile+'; jobs='+os.environ['HORIZON_BUILD_JOBS']+'; no signing/deployment',flush=True)
 CM_GATE
 # Xcode's metal path can be a stub: require a real iPhoneOS AIR compile, not --find.
 python3 - <<'METAL_GATE'
@@ -234,14 +254,20 @@ command.set_build_number(int(os.environ['GITHUB_RUN_NUMBER']))
 command.set_custom_target('//Telegram:Telegram')
 def invoke_timed(stage):
     started = time.monotonic()
-    print(f'BUILD STAGE START: {stage}; jobs=3; memory=HOST_RAM*.65', flush=True)
+    print(f'BUILD STAGE START: {stage}; profile={os.environ["HORIZON_RESOURCE_PROFILE"]}; jobs={os.environ["HORIZON_BUILD_JOBS"]}', flush=True)
     try:
         command.invoke_build()
     finally:
         print(f'BUILD STAGE END: {stage}; elapsed_seconds={time.monotonic() - started:.1f}', flush=True)
 command.common_args = [a for a in command.common_args if a != '--verbose_failures']
-command.common_build_args += ['--jobs=3', '--local_resources=memory=HOST_RAM*.65',
+command.common_build_args += ['--jobs='+os.environ['HORIZON_BUILD_JOBS'],
+    '--local_resources=memory=3072' if os.environ['HORIZON_RESOURCE_PROFILE']=='github-standard' else '--local_resources=memory=HOST_RAM*.65',
     '--features=apple.skip_codesign_simulator_bundles', '--noverbose_failures']
+if os.environ['HORIZON_RESOURCE_PROFILE']=='github-standard':
+    command.common_debug_args = ['--@build_bazel_rules_swift//swift:copt="-j"',
+        '--@build_bazel_rules_swift//swift:copt="1"']
+    original_startup_args = command.get_startup_bazel_arguments
+    command.get_startup_bazel_arguments = lambda: original_startup_args() + ['--host_jvm_args=-Xmx2048m']
 if mode.startswith('device-'):
     # CI-only unsigned archive opt-in. Keep normal device signing checks intact.
     # The upstream codesigning_args and codesigning_command both return early
