@@ -6513,11 +6513,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 }
                 
                 let contextController = makeContextController(presentationData: strongSelf.presentationData, source: source, items: items |> map { currentItems in
-                    var currentItems = currentItems
-                    if let groupDeletionItem = strongSelf.groupOwnMessageBulkDeletionMenuItem() {
-                        currentItems.append(.separator)
-                        currentItems.append(groupDeletionItem)
-                    }
                     return ContextController.Items(content: .list(currentItems))
                 }, gesture: gesture)
                 contextController.dismissed = { [weak self] in

@@ -38,6 +38,58 @@ for module in ('TelegramCore', 'PresentationDataUtils', 'TelegramPresentationDat
 print('PASS: native progress/sheet, defining-module imports, actual dismissal/alert API; missing-import mutations rejected')
 
 
+
+# Check entry wiring against actual declarations, not just strings in the flow file.
+def verify_entry_contract(controller, menu, flow):
+    for obsolete in ('groupOwnMessageBulkDeletionMenuItem', 'presentOwnMessageTools', 'GroupOwnMessageDeletionScreen('):
+        assert obsolete not in controller + menu + flow, 'Obsolete header/full-screen entry: ' + obsolete
+    assert 'var ownMessageDeletionFlow: GroupOwnMessageDeletionFlow?' in controller
+    assert 'ownMessageDeletionFlow?.cancel()' in controller[controller.index('    deinit {'):]
+    assert 'isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true' in controller
+    assert 'private weak var owner: ChatControllerImpl?' in flow
+    assert 'deinit { subscription.dispose();' in flow
+    assert 'ownMessageDeletionFlow = flow' in flow and 'flow.start()' in flow
+    assert 'guard ownMessageDeletionFlow == nil, supportsOwnMessageBulkDeletion(peerId: peerId)' in flow
+    assert 'owner.chatLocation.peerId == session.peerId' in flow
+    assert 'session.confirm(mode: mode)' in flow
+    signatures = {
+        'supportsOwnMessageBulkDeletion': 'peerId: EnginePeer.Id',
+        'openOwnMessageBulkDeletion': 'peerId: EnginePeer.Id, source: SIWCDeletionEntrySource',
+    }
+    for name, signature in signatures.items():
+        assert 'func ' + name + '(' + signature + ')' in flow, 'Missing actual declaration: ' + name
+        assert 'chatController.' + name + '(' in menu or 'chatController?.' + name + '(' in menu
+        assert name + '(' not in controller, 'Header/More must not offer bulk deletion'
+    assert menu.count('interfaceInteraction.deleteMessages(selectAll ? messages : [message], controller, f)') == 2
+    start=menu.index('        if !isReplyThreadHead, !message.flags.isSending')
+    end=menu.index('        if hasEphemeralMessages', start)
+    entry=menu[start:end]
+    for fact in ('!isExpired', '!isUnremovableAction', '!hasEphemeralMessages',
+        'message.id.namespace == Namespaces.Message.Cloud',
+        'message.author?.id == context.account.peerId', '!message.flags.contains(.Incoming)',
+        '!message.media.contains(where: { $0 is TelegramMediaAction })',
+        'message.id.peerId == peerId', 'source: .messageDeleteMenu', 'controller?.dismiss(completion:'):
+        assert fact in entry, 'Missing safe message-menu binding: ' + fact
+    assert menu.index('interfaceInteraction.deleteMessages(selectAll ? messages : [message], controller, f)') < start
+    assert 'chatLocation.peerId == peerId, peerId != context.account.peerId' in flow
+    assert 'case .scheduledMessages' in flow
+
+controller=(ROOT/'submodules/TelegramUI/Sources/ChatController.swift').read_text()
+menu=(ROOT/'submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift').read_text()
+verify_entry_contract(controller, menu, screen)
+for c,m,f in (
+    (controller + '\nstrongSelf.groupOwnMessageBulkDeletionMenuItem()', menu, screen),
+    (controller + '\nself.openOwnMessageBulkDeletion(peerId: peerId, source: .messageDeleteMenu)', menu, screen),
+    (controller, menu, screen.replace('func openOwnMessageBulkDeletion(', 'func missingEntry(')),
+    (controller, menu.replace('message.author?.id == context.account.peerId', 'true'), screen),
+    (controller, menu.replace('message.id.peerId == peerId', 'true'), screen),
+    (controller, menu, screen.replace('subscription.dispose();', '')),
+):
+    try: verify_entry_contract(c,m,f)
+    except AssertionError: pass
+    else: raise AssertionError('Entry contract accepted stale/unsafe/missing-definition mutation')
+print('PASS: no obsolete header/More entry; real flow method signatures, safe own-message binding, original delete, retention/cancellation; six mutations rejected')
+
 # Network API ownership and retry semantics must be checked against the actual source.
 NETWORK = ROOT / 'submodules/TelegramCore/Sources/Network/Network.swift'
 WIRE = ROOT / 'submodules/TelegramCore/Sources/TelegramEngine/Messages/GroupOwnMessageDeletion.swift'

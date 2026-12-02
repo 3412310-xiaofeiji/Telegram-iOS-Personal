@@ -34,7 +34,7 @@ ensure_reviewed_ancestor(base)
 changed=subprocess.check_output(['git','diff','--name-only',base,'HEAD'],text=True).splitlines()
 reviewed = {
     '.gitmodules': '40c628d6cf83557c40687c61aa501e23733862103c2f946a6f1f0c92ce584f8a',
-    'CURRENT-CHAT-SAFETY-AUDIT.md': '3a661b1fdac2fe3707dce5834519559a061db2228f68ea4b16b16f3163d6e736',
+    'CURRENT-CHAT-SAFETY-AUDIT.md': '3f0dc827e6ab396fe75bb824b7f6f32732f4dfbcf9771cf25862b72cbb3512da',
     'OPEN_SOURCE_REUSE_AUDIT.md': 'ebbe246ab083b69113a72472f56badc75806effad79d519c2851185c238d7f00',
     'PersonalChatGPTTranslation/BUILD': '0a20123f51724d4f68b264e9f909061786b47e342c6e696150fa62f9cb2f2599',
     'PersonalChatGPTTranslation/INTEGRATION.md': 'b72fea4066611a12a903a1e0b8ac45fe145227f2972bdd2206a063c49c10d768',
@@ -66,7 +66,7 @@ reviewed = {
     'Tests/ChatGPTModelsRepair/test_models_repair.py': '35ca852d8c858ce171b8d73c39e076f3d433839b070f2097046f6911632c0dfb',
     'Tests/GroupOwnDeletePolicy/test_current_chat_scope.py': '1ed8d7e7617bfb8d423c8d6e2009ae7f9c0ac69a631f4e122e36afcf56bb1c21',
     'Tests/GroupOwnDeletePolicy/test_integration.py': '8db8c11d7d24203b8b0221f843592f5f2ae1e4c3527b28eff3482f2665520937',
-    'Tests/GroupOwnDeletePolicy/test_ui_compile_contract.py': '55783758a5c911cedc42e6d418f0a804cf84715edeb282d39c0b7867ea4e8d9a',
+    'Tests/GroupOwnDeletePolicy/test_ui_compile_contract.py': '7da247beed101d021999110f597fc56e525f0780997997647f4bfeb0ebbf1d2e',
     'Tests/HorizonStartup/test_source.py': 'c7cab77448db9f204514ca64998d9993c714448b03fbe2c080c025ebe701477b',
     'Tests/HorizonTransfer/policy_tests.swift': '1ee01aa723570f58b760bfce177216e91de1d0d05c3b960154ae2021acf3818c',
     'Tests/ProviderImport/test_provider_import.py': 'ecfb9d21133dbd06334c274b41d86b390e8aa52d8fa9e27fbb2f9828b78c8691',
@@ -83,7 +83,7 @@ reviewed = {
     'submodules/TelegramUI/Components/Wallet/WalletCardComponent/Sources/WalletCardComponent.swift': '7db7cf10edb3bff9118a7a89be829a17c6e4aef8bcda9a00b31abad7f36827b2',
     'submodules/TelegramUI/Components/Wallet/WalletScreen/BUILD': '629f59692d50bd644b163bede56a081f7821fdd1d957d1f84382e716a1f12e8f',
     'submodules/TelegramUI/Components/Wallet/WalletScreen/Sources/WalletScreen.swift': '13514c19c9635845a107f9d1d447981f6454b4af6233ac8d325b9c2c578477db',
-    'submodules/TelegramUI/Sources/ChatController.swift': 'ff6ac0bf1a5a013234b3ab850b35fb90d1eafb8ade913f2f1e4497f4d87d6620',
+    'submodules/TelegramUI/Sources/ChatController.swift': '40c10b5576810ef058d07daed493666c2908ec6afdceb40d88f4fe2145ddd4c9',
     'submodules/TelegramUI/Sources/ChatControllerContentData.swift': 'e90f39bf06b1a47f33ab8a9252debfc93f7323ebdcc3a0605f0c8295bfad00b6',
     'submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift': 'dbf4e112d0d048b2e9d48288ddacbfe950f7d969ca992cdc8dda69873f084381',
     'submodules/TelegramUI/Sources/GroupOwnMessageDeletionScreen.swift': 'e4110f8ed21b6641ee7cf14f048532dad4d5dad9a591b46eb1506bfa6833d87a',
