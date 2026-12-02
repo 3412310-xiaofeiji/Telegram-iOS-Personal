@@ -1,0 +1,66 @@
+# Environment probe only: no build, secrets, signing, artifacts, cache or deployment.
+name: Telegram exact-toolchain preflight
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full reviewed commit SHA after import fix is merged
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: telegram-toolchain-preflight
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.repository == 'h3412310-arch/Telegram-iOS-Personal' && github.event.repository.private == false
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - name: Require immutable reviewed source reference
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          python3 - <<'PY'
+          import os,re
+          assert re.fullmatch(r'[0-9a-f]{40}', os.environ['SOURCE_SHA']), 'Full lowercase 40-character commit SHA required'
+          PY
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: versions.json
+          sparse-checkout-cone-mode: false
+      - name: Select exact Xcode; no fallback
+        run: |
+          test -d /Applications/Xcode_27.1.app/Contents/Developer
+          echo 'DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer' >> "$GITHUB_ENV"
+      - name: Verify lock, official Bazel digest and resource floor
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib,platform,shutil,subprocess,urllib.request
+          v=json.loads(pathlib.Path('versions.json').read_text())
+          digest='dd466352a3e4d3581b8898740ee1ff208866ccbe25f8d367c5dcb950219587e6'
+          assert v['xcode']=='27.1' and v['macos']=='27' and v['bazel']=='9.2.0:'+digest, 'Lock changed: independent review required'
+          x=subprocess.check_output(['xcodebuild','-version'],text=True).splitlines()[0].split()[1]
+          m=subprocess.check_output(['sw_vers','-productVersion'],text=True).strip()
+          assert x=='27.1' and m.split('.')[0]=='27' and platform.machine()=='arm64', 'Exact toolchain unavailable: STOP; no downgrade'
+          b=pathlib.Path(os.environ['RUNNER_TEMP'])/'bazel-9.2.0-darwin-arm64'
+          url='https://github.com/bazelbuild/bazel/releases/download/9.2.0/'+b.name
+          with urllib.request.urlopen(url,timeout=120) as r, b.open('wb') as f:
+              shutil.copyfileobj(r,f)
+          assert hashlib.sha256(b.read_bytes()).hexdigest()==digest, 'Bazel checksum mismatch'
+          b.chmod(0o700)
+          assert subprocess.check_output([str(b),'--version'],text=True).strip()=='bazel 9.2.0'
+          ram=int(subprocess.check_output(['sysctl','-n','hw.memsize'],text=True))//1024**3
+          free=shutil.disk_usage('.').free//1024**3
+          result={'xcode':x,'macos':m,'architecture':platform.machine(),'bazel':'9.2.0','ram_gib':ram,'free_gib':free,'codemagic_minimum_ram_gib':10,'codemagic_minimum_free_gib':20,'codemagic_floor_met':ram>=10 and free>=20,'build_executed':False}
+          text=json.dumps(result,sort_keys=True)
+          print(text)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write('## Exact-toolchain probe only\n\n```json\n'+text+'\n```\n\nNo application compilation or IPA validation occurred.\n')
+          print('PROBE ONLY: Codemagic build resource checks remain unchanged; GitHub compilation requires independently reviewed resource profile.')
+          PY
